@@ -74,3 +74,19 @@ class TestOrphans:
     def test_전부_살아있으면_없다(self):
         from storyline_builder import orphan_ids
         assert orphan_ids([{"id": "a"}], {"a"}) == []
+
+
+class TestFetchAll:
+    def test_천_건이_넘어도_끝까지_받는다(self):
+        from db import fetch_all
+        data = list(range(2345))
+        assert fetch_all(lambda a, b: data[a:b + 1], page=1000) == data
+
+    def test_딱_떨어져도_멈춘다(self):
+        from db import fetch_all
+        data = list(range(2000))
+        calls = []
+        def q(a, b):
+            calls.append(a)
+            return data[a:b + 1]
+        assert fetch_all(q, page=1000) == data and calls == [0, 1000, 2000]
