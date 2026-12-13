@@ -20,7 +20,7 @@ import re
 import sys
 import unicodedata
 
-from db import get_client, get_politicians
+from db import get_client, get_politicians, load_politician_positions
 from storyline_author import author
 from storyline_discover import group_events, group_keywords
 from storyline_shape import (
@@ -105,12 +105,13 @@ def _load_existing(client) -> tuple[dict, bool]:
     """
     try:
         rows = client.table("storylines").select(
-            "id, slug, authored_at, fingerprint, group_key").execute().data
+            "id, slug, authored_at, fingerprint, group_key, hidden").execute().data
         # group_key 가 아직 안 채워진 기존 행은 slug 로 남겨둔다 (한 번 돌면 채워진다)
         idx = {}
         for r in rows:
             idx[r.get("group_key") or f"slug:{r['slug']}"] = r
         idx["__slugs__"] = {r["slug"] for r in rows}
+        idx["__all__"] = rows
         return idx, True
     except Exception:
         rows = client.table("storylines").select("id, slug, authored_at").execute().data
@@ -158,6 +159,11 @@ def build(apply: bool, rewrite: bool = False) -> int:
     existing, _has_fp = _load_existing(client) if apply else ({}, False)
 
     db_slugs: set[str] = existing.pop("__slugs__", set()) if apply else set()
+    all_rows: list[dict] = existing.pop("__all__", []) if apply else []
+    # 이번 실행에서 살아 있는 사안. 여기 없는 행은 사건 묶음이 바뀌어 주인을 잃은
+    # 옛 사안이다 — 루프가 끝나면 내린다 (_hide_orphans)
+    kept_ids: set[str] = set()
+    positions = load_politician_positions()
 
     made = skipped = failed = migrated = 0
     used_slugs: set[str] = set()
@@ -190,6 +196,9 @@ def build(apply: bool, rewrite: bool = False) -> int:
         legacy = existing.get(group_key(label)) or existing.get(f"slug:{make_slug(label, label)}")
         prior = existing.get(gkey) or legacy
         fp = _fingerprint(members)
+        if prior:
+            # 원고 실패·저장 실패여도 옛 원고를 남긴다. 아무것도 없는 것보다 낫다
+            kept_ids.add(prior["id"])
 
         # 구 신원으로 찾았으면 신원부터 옮긴다. 지문이 같아 아래에서 건너뛰면
         # 영영 안 옮겨지고, 다음 실행에서 label 이 또 흔들리면 중복이 난다.
@@ -206,10 +215,13 @@ def build(apply: bool, rewrite: bool = False) -> int:
         # (실측: 사안 후보 25개 × 하루 8회 = 200회). 비용도 비용이지만 제목과
         # 요약이 매번 바뀌어 같은 사안이 읽을 때마다 다른 글이었다.
         if prior and _has_fp and prior.get("fingerprint") == fp and not rewrite:
+            if prior.get("hidden"):
+                # 묶음이 돌아왔다 — 고아로 내렸던 사안을 다시 올린다
+                client.table("storylines").update({"hidden": False}).eq("id", prior["id"]).execute()
             skipped += 1
             continue
 
-        draft = author(chapters, status)
+        draft = author(chapters, status, positions=positions)
         if not draft:
             failed += 1
             continue
@@ -256,6 +268,7 @@ def build(apply: bool, rewrite: bool = False) -> int:
             "people": draft.get("people") or [],
             "match_keywords": group_keywords(members, events),
             "authored_at": "now()",
+            "hidden": False,
         }
         if _has_fp:
             payload["fingerprint"] = fp
@@ -265,6 +278,7 @@ def build(apply: bool, rewrite: bool = False) -> int:
         # 30개 중 3개만 만들어지고 중단).
         try:
             story_id = _upsert_story(client, prior, payload)
+            kept_ids.add(story_id)
             _replace_chapters(client, story_id, chapters, draft)
         except Exception as e:
             failed += 1
@@ -274,14 +288,50 @@ def build(apply: bool, rewrite: bool = False) -> int:
         made += 1
         print(f"  [ok] {slug:28s} {draft['title'][:36]}")
 
+    hidden_n = 0
+    if apply and _has_fp and groups:
+        hidden_n = _hide_orphans(client, all_rows, kept_ids)
+
     verb = "만들 예정" if not apply else "생성"
     line = f"\n{verb} {made}개 · 건너뜀 {skipped} · 실패 {failed}"
     if migrated:
         line += f" · 신원 이관 {migrated}"
+    if hidden_n:
+        line += f" · 고아 사안 내림 {hidden_n}"
     print(line)
     if not apply:
         print("실제로 만들려면: python storyline_builder.py --apply")
     return failed
+
+
+def orphan_ids(rows: list[dict], kept_ids: set[str]) -> list[str]:
+    """이번 실행의 어느 사안 묶음에도 해당하지 않는, 아직 보이는 사안."""
+    return [r["id"] for r in rows if r["id"] not in kept_ids and not r.get("hidden")]
+
+
+# 한 번에 이보다 많이 내리려 하면 뭔가 잘못된 것이다(사건 조회가 비었다든가).
+# 그때는 아무것도 내리지 않고 경고만 한다
+_ORPHAN_HIDE_MAX_RATIO = 0.6
+
+
+def _hide_orphans(client, rows: list[dict], kept_ids: set[str]) -> int:
+    """주인을 잃은 옛 사안을 내린다(지우지 않는다).
+
+    사안의 신원은 사건 묶음이다(group_key). 묶음이 바뀌면 — 사건이 합쳐지거나
+    갈라지거나, label 기반 옛 신원에서 넘어오면 — 새 행이 생기고 옛 행은
+    아무도 갱신하지 않은 채 그대로 보였다. 2026-12-13 실측: 사안 177건 중
+    group_key 없는 옛 행 59건, 청년정책·호르무즈가 각각 열 벌 가까이 떠 있었다.
+    """
+    ids = orphan_ids(rows, kept_ids)
+    if not ids:
+        return 0
+    visible = sum(1 for r in rows if not r.get("hidden"))
+    if visible and len(ids) / visible > _ORPHAN_HIDE_MAX_RATIO:
+        print(f"  [storyline] 고아 사안 {len(ids)}/{visible} — 비율이 너무 높아 내리지 않는다")
+        return 0
+    for i in range(0, len(ids), 50):
+        client.table("storylines").update({"hidden": True}).in_("id", ids[i:i + 50]).execute()
+    return len(ids)
 
 
 def _articles_of(client, clusters: list[dict]) -> list[dict]:

@@ -10,6 +10,7 @@
 6. 미검증 Event 자동 승격
 7. 비활성화 + 스냅샷 생성
 """
+import re
 import sys
 from collections import Counter
 from datetime import datetime
@@ -19,7 +20,7 @@ from crawlers.factcheck import fetch_factchecks, ENABLED as FACTCHECK_ENABLED
 from crawlers.news import fetch_all_news, balanced_sample
 from crawlers.naver_news import fetch_all_political_news
 from crawlers.court import fetch_recent_rulings
-from analyzer import (analyze_article, SKIP_STATS, usage_report,
+from analyzer import (analyze_article, resolve_camp, SKIP_STATS, usage_report,
                       ANALYZER_VERSION, MODEL, prompt_hash, LAST_SKIP)
 import raw_store
 import writer
@@ -29,6 +30,7 @@ from storyline_builder import build as build_storylines
 from event_manager import create_event, merge_into_event, deactivate_old_events
 from expression_filter import filter_expression, needs_unconfirmed_label
 from actor_resolver import mentions_known_politician
+from office_check import repair_president_titles, current_president
 from validator import validate_issue
 from scorer import calculate_score, generate_daily_snapshot
 from auto_verify import run_auto_verify
@@ -161,6 +163,43 @@ def process_article(
         raw_store.mark_analyzed(raw_id, ANALYZER_VERSION, _PROMPT_HASH, MODEL,
                                 skip_reason="집필 실패(재시도 포함)")
         return "skip_writer"
+
+    # ── 직함 사실 검사 ──
+    # 기사는 대통령을 "이 대통령"·"李대통령" 처럼 성으로만 부른다. 모델이 이걸
+    # 같은 성의 다른 정치인으로 풀어 "이준석 대통령" 이 운영에 17건 실렸다
+    # (2026-09~10). 원문이 성으로 부른 경우만 현직으로 고치고, 근거가 없으면
+    # 틀린 문장을 내보내느니 저장하지 않는다.
+    source_text = f"{title} {content}"
+    fixed_any = []
+    for field in ("headline",):
+        text, fixed, unresolved = repair_president_titles(
+            analysis.get(field) or "", politicians_positions, source_text)
+        if unresolved:
+            print(f"  [office] 저장 안 함 — 직함 오류 {unresolved}: {title[:40]}")
+            raw_store.mark_analyzed(raw_id, ANALYZER_VERSION, _PROMPT_HASH, MODEL,
+                                    skip_reason=f"직함 오류: {', '.join(unresolved)[:120]}")
+            return "skip_writer"
+        analysis[field] = text
+        fixed_any += fixed
+    summary, fixed, unresolved = repair_president_titles(summary, politicians_positions, source_text)
+    if unresolved:
+        print(f"  [office] 저장 안 함 — 직함 오류 {unresolved}: {title[:40]}")
+        raw_store.mark_analyzed(raw_id, ANALYZER_VERSION, _PROMPT_HASH, MODEL,
+                                skip_reason=f"직함 오류: {', '.join(unresolved)[:120]}")
+        return "skip_writer"
+    fixed_any += fixed
+    if fixed_any:
+        president = current_president(politicians_positions)
+        wrong = {re.match(r"[가-힣]+", p).group(0) for p in fixed_any}
+        if analysis.get("actor_name") in wrong and president:
+            # 행위자까지 잘못 풀었으면 진영도 틀렸다 — 현직으로 다시 푼다
+            analysis["actor_name"] = president
+            analysis["actor_party"] = None
+            camp, camp_reason = resolve_camp(president, None, politicians_map)
+            if camp:
+                analysis["camp"] = camp
+                analysis["camp_reasoning"] = camp_reason
+        print(f"  [office] 직함 교정 {fixed_any} → {president}")
 
     # ── Embedding 생성 ──
     # **원문** 기준이다. 예전에는 title + LLM 요약이었는데, 요약이 LLM 산출물이라

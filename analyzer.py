@@ -9,7 +9,7 @@ from datetime import datetime
 
 import anthropic
 from actor_resolver import normalize_actor_name, resolve_actor
-from config import ANTHROPIC_API_KEY, ALL_CATEGORIES, detect_legislative_stage
+from config import ANTHROPIC_API_KEY, ALL_CATEGORIES, CURRENT_PRESIDENT, detect_legislative_stage
 from expression_filter import filter_expression
 from model_caps import FAST_MODEL, PRICES, is_refusal, no_thinking_kwargs, text_of
 
@@ -93,6 +93,7 @@ def build_system_prompt() -> str:
 - 헷갈리면 lead 문장의 동사 주어를 추출.
 - actor_name은 기사에 나온 그대로의 인명만. 직책·수식어를 붙이지 말 것 (O: "홍길동", X: "홍길동 의원").
 - actor_party는 기사 본문에 소속 정당이 명시된 경우에만 적고, 없으면 null. 추측 금지.
+- "이 대통령", "李대통령", "대통령"(이름 없이)은 현직 대통령 {CURRENT_PRESIDENT} 이다. 성이 같다고 다른 정치인으로 풀지 말 것 (X: "이 대통령" → 이준석).
 
 ## 카테고리 v1.1
 
@@ -282,7 +283,7 @@ confidence 를 0.85 이상으로 매겨라. 낮게 매기면 호출부가 진짜
 글은 판정을 통과한 기사에 대해서만 따로 쓴다(writer.py) — 예전에는 한 번에
 다 만들었고, 그래서 버려질 기사의 헤드라인과 요약까지 생성 비용을 냈다.
 
-"""
+""".replace("{CURRENT_PRESIDENT}", CURRENT_PRESIDENT)
 
 
 # 추측성 전망은 예정 일정이 아니다 — 날짜가 있어도 버린다

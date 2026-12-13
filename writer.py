@@ -19,7 +19,7 @@ import json
 
 import anthropic
 
-from config import ANTHROPIC_API_KEY
+from config import ANTHROPIC_API_KEY, CURRENT_PRESIDENT
 from expression_filter import filter_expression
 from model_caps import (
     PRICES, QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, supports_prefill,
@@ -80,6 +80,9 @@ def _system_prompt() -> str:
 - 기사에 없는 내용은 절대 채워 넣지 않는다. **지어내는 것보다 짧은 게 낫다**
 - 진영을 편드는 어휘를 쓰지 않는다. 같은 사건을 진영만 바꿔 써도 문장이
   그대로여야 한다
+- 직함은 기사에 적힌 그대로. "이 대통령", "李대통령" 은 현직 대통령
+  {CURRENT_PRESIDENT} 이다. 성이 같은 다른 정치인 이름을 붙이지 않는다
+  (X: "이준석 대통령"). 행위자 칸의 이름과 기사 속 직함이 안 맞으면 기사를 따른다
 
 ## 사람이 쓴 기사처럼 — AI 가 쓴 티를 내지 않는다
 
@@ -156,7 +159,7 @@ def _system_prompt() -> str:
   "summary": "역피라미드 2~5문장 한 덩어리",
   "next_branch": {"date": "YYYY-MM-DD", "title": "일정 이름", "description": "갈래별 결과"} 또는 null
 }
-"""
+""".replace("{CURRENT_PRESIDENT}", CURRENT_PRESIDENT)
 
 
 def prompt_hash() -> str:
