@@ -20,7 +20,7 @@ import re
 import sys
 import unicodedata
 
-from db import get_client, get_politicians, load_politician_positions
+from db import fetch_all, get_client, get_politicians, load_politician_positions
 from storyline_author import author
 from storyline_discover import group_events, group_keywords
 from storyline_shape import (
@@ -104,8 +104,8 @@ def _load_existing(client) -> tuple[dict, bool]:
     지문 비교와 읽을 수 있는 slug 만 못 쓴다.
     """
     try:
-        rows = client.table("storylines").select(
-            "id, slug, authored_at, fingerprint, group_key, hidden").execute().data
+        rows = fetch_all(lambda a, b: client.table("storylines").select(
+            "id, slug, authored_at, fingerprint, group_key, hidden").order("id").range(a, b).execute().data)
         # group_key 가 아직 안 채워진 기존 행은 slug 로 남겨둔다 (한 번 돌면 채워진다)
         idx = {}
         for r in rows:
@@ -141,13 +141,7 @@ def build(apply: bool, rewrite: bool = False) -> int:
     if apply and not _tables_ready(client):
         return 0
 
-    events = [
-        e for e in client.table("issue_clusters")
-        .select("id, actor_name, category, camp, summary, criminal_stage, source_tier, "
-                "verified, first_reported_at, representative_issue_id, is_active")
-        .execute().data
-        if e.get("summary")
-    ]
+    events = [e for e in _all_clusters(client) if e.get("summary")]
     people_names = {p["name"] for p in get_politicians()}
     groups = group_events(events, people_names)
     print(f"사건 {len(events)}건 → 사안 후보 {len(groups)}개")
@@ -302,6 +296,20 @@ def build(apply: bool, rewrite: bool = False) -> int:
     if not apply:
         print("실제로 만들려면: python storyline_builder.py --apply")
     return failed
+
+
+def _all_clusters(client) -> list[dict]:
+    """사건 전부. **잘리면 안 된다.**
+
+    2026-12-13 실측: 클러스터 1,333 건인데 1,000 건만 읽고 있었다. 어느 333 건이
+    빠지는지는 매번 달라서, 사안 묶음과 대표 낱말이 실행마다 흔들렸다 — 묶음이
+    바뀌면 group_key 가 바뀌어 같은 사안이 새로 하나 더 생긴다(중복의 한 원인).
+    id 순으로 정렬해 페이지 경계도 고정한다.
+    """
+    cols = ("id, actor_name, category, camp, summary, criminal_stage, source_tier, "
+            "verified, first_reported_at, representative_issue_id, is_active")
+    return fetch_all(lambda a, b: client.table("issue_clusters").select(cols)
+                     .order("id").range(a, b).execute().data)
 
 
 def orphan_ids(rows: list[dict], kept_ids: set[str]) -> list[str]:

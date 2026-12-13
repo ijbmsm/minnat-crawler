@@ -176,3 +176,21 @@ def get_recent_source_urls(days: int = 14) -> set[str]:
         return set()
 
     return urls
+
+
+_PAGE = 1000
+
+
+def fetch_all(query_for_range, page: int = _PAGE) -> list[dict]:
+    """PostgREST 는 한 번에 1000 행까지만 준다. 끝까지 넘겨 받는다.
+
+    `query_for_range(start, end)` 는 그 구간을 요청하는 실행 결과의 data 를 돌려준다.
+    """
+    out: list[dict] = []
+    start = 0
+    while True:
+        rows = query_for_range(start, start + page - 1) or []
+        out += rows
+        if len(rows) < page:
+            return out
+        start += page

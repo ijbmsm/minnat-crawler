@@ -135,10 +135,11 @@ def generate_daily_snapshot() -> dict:
     red_count = 0
 
     # 1. Event 기반 점수 집계
-    events_result = client.table("issue_clusters").select(
-        "weighted_score, camp"
-    ).execute()
-    for event in events_result.data:
+    # 1,000 행에서 잘리면 스냅샷 점수가 빠진다 — 끝까지 받는다
+    from db import fetch_all
+    events = fetch_all(lambda a, b: client.table("issue_clusters").select(
+        "id, weighted_score, camp").order("id").range(a, b).execute().data)
+    for event in events:
         score = float(event.get("weighted_score", 0))
         if score <= 0:
             continue
