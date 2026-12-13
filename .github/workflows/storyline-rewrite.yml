@@ -34,7 +34,16 @@ jobs:
       - run: pip install -r requirements.txt
       - name: 드라이런
         if: ${{ inputs.mode == 'dry-run' }}
-        run: python storyline_builder.py --rewrite
+        run: |
+          python storyline_builder.py --rewrite
+          python dump_events.py events-dump.json
+      - name: 사건 덤프 올리기
+        if: ${{ inputs.mode == 'dry-run' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: events-dump
+          path: events-dump.json
+          retention-days: 3
       - name: 원고 다시 쓰기
         if: ${{ inputs.mode == 'rewrite' }}
         run: python storyline_builder.py --apply --rewrite
