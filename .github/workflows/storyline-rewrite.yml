@@ -1,0 +1,39 @@
+name: 사안 원고 다시 쓰기
+
+# 수동 실행 전용. 모델·프롬프트를 바꾼 뒤 기존 사안 원고를 전부 다시 쓸 때 한 번 돌린다.
+# 돌리기 전에 storylines·storyline_chapters 를 backup 스키마에 복사해 둘 것 (PR 본문 참고).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run 이면 DB 에 쓰지 않고 결과만 출력"
+        type: choice
+        options: [dry-run, rewrite]
+        default: dry-run
+
+# 크롤러도 매 실행 끝에 사안을 다시 만든다. 둘이 겹치면 서로 덮어쓰므로 같은 그룹에서 줄을 세운다.
+concurrency:
+  group: crawl
+  cancel-in-progress: false
+
+jobs:
+  rewrite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - name: 드라이런
+        if: ${{ inputs.mode == 'dry-run' }}
+        run: python storyline_builder.py --rewrite
+      - name: 원고 다시 쓰기
+        if: ${{ inputs.mode == 'rewrite' }}
+        run: python storyline_builder.py --apply --rewrite
