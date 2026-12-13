@@ -408,6 +408,12 @@ def eval_holdout(path: str) -> dict:
                 dropped.append({"other": r["item"]["title"][:50], "said": r["raw"]["relation"], "why": r["dropped"]})
     result = score(sets, predicted)
     result["dropped_by_gate"] = dropped
+    # 채점에서 뺀 쌍(unsure: 같은 날 중복 기사 등)에 무엇을 이었는지도 남긴다
+    result["linked_on_unsure"] = [
+        {"anchor": s["anchor"]["title"][:40], "other": c["title"][:40], "got": predicted[(s["anchor"]["id"], c["id"])]}
+        for s in sets for c in s["candidates"]
+        if s["labels"].get(c["id"]) == "unsure" and predicted.get((s["anchor"]["id"], c["id"]), "none") in KINDS
+    ]
     result["sets"] = len(sets)
     return result
 
