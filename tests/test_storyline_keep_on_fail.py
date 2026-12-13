@@ -43,3 +43,12 @@ def test_끝말_반복만_부드러운_흠이다():
     assert is_soft_problem("같은 끝말 '했다' 이 세 번 연달아")
     assert not is_soft_problem("'이준석 대통령' — 이 사람은 대통령이 아니다")
     assert not is_soft_problem("기 장이 결과를 말한다")
+
+
+def test_새_사안이_이어받은_옛_사안만_내린다():
+    from storyline_builder import superseded
+    links = [{"storyline_id": "new", "issue_id": i} for i in ("a", "b", "c")]
+    links += [{"storyline_id": "old-merged", "issue_id": i} for i in ("a", "b", "x")]   # 2/3 이어받음
+    links += [{"storyline_id": "old-alone", "issue_id": i} for i in ("p", "q", "r")]    # 0/3
+    out = superseded(["old-merged", "old-alone", "old-empty"], links, {"new"})
+    assert set(out) == {"old-merged", "old-empty"}
