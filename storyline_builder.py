@@ -136,7 +136,7 @@ def _tables_ready(client) -> bool:
         return False
 
 
-def build(apply: bool, rewrite: bool = False) -> int:
+def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
     client = get_client()
     if apply and not _tables_ready(client):
         return 0
@@ -159,7 +159,7 @@ def build(apply: bool, rewrite: bool = False) -> int:
     kept_ids: set[str] = set()
     positions = load_politician_positions()
 
-    made = skipped = failed = migrated = 0
+    made = skipped = failed = migrated = relinked = 0
     used_slugs: set[str] = set()
     for label, members in groups:
         # 장은 **기사 단위**로 자른다.
@@ -212,6 +212,8 @@ def build(apply: bool, rewrite: bool = False) -> int:
             if prior.get("hidden"):
                 # 묶음이 돌아왔다 — 고아로 내렸던 사안을 다시 올린다
                 client.table("storylines").update({"hidden": False}).eq("id", prior["id"]).execute()
+            if relink and _relink_articles(client, prior["id"], chapters):
+                relinked += 1
             skipped += 1
             continue
 
@@ -292,6 +294,8 @@ def build(apply: bool, rewrite: bool = False) -> int:
         line += f" · 신원 이관 {migrated}"
     if hidden_n:
         line += f" · 고아 사안 내림 {hidden_n}"
+    if relinked:
+        line += f" · 기사 다시 붙임 {relinked}"
     print(line)
     if not apply:
         print("실제로 만들려면: python storyline_builder.py --apply")
@@ -393,7 +397,14 @@ def _upsert_story(client, existing: dict | None, payload: dict) -> str:
 
 
 def _replace_chapters(client, story_id: str, chapters: list[dict], draft: dict) -> None:
-    """장과 기사를 통째로 다시 깐다. 장 경계가 바뀌면 부분 갱신이 더 위험하다."""
+    """장과 기사를 통째로 다시 깐다. 장 경계가 바뀌면 부분 갱신이 더 위험하다.
+
+    **기사 연결도 같이 지운다.** 예전에는 장만 지웠다. chapter_id 가 ON DELETE SET NULL
+    이라 옛 기사 연결은 장을 잃은 채 남고, 새로 넣는 같은 기사는 (storyline_id, issue_id)
+    유일 제약에 걸려 조용히 버려졌다. 원고를 다시 쓸 때마다 기사가 화면에서 사라졌다
+    (2026-12-13 실측: 보이는 사안 96개 중 32개가 '근거 기사 0건', 연결 1,747건이 장 없음).
+    """
+    client.table("storyline_articles").delete().eq("storyline_id", story_id).execute()
     client.table("storyline_chapters").delete().eq("storyline_id", story_id).execute()
     by_pos = {c.get("position"): c for c in draft.get("chapters", [])}
 
@@ -411,26 +422,55 @@ def _replace_chapters(client, story_id: str, chapters: list[dict], draft: dict) 
             "link_is_causal": bool(written.get("causal")) and not is_last,
             "grade": ch["grade"],
         }).execute().data[0]
+        _insert_articles(client, story_id, row["id"], ch)
 
-        for e in ch["events"]:
-            # 기사 단위로 잘랐으므로 e 는 issue 다. 클러스터로 떨어진 경우만 대표 기사를 쓴다
-            issue_id = e.get("id") if "published_at" in e else e.get("representative_issue_id")
-            if not issue_id:
-                continue
-            try:
-                client.table("storyline_articles").insert({
-                    "storyline_id": story_id,
-                    "chapter_id": row["id"],
-                    "issue_id": issue_id,
-                    "event_id": e.get("event_id") or e.get("id"),
-                    "score": 1.0,
-                    "stage": "rule",
-                    "reason": f"{ch['when']} 국면",
-                }).execute()
-            except Exception as err:
-                if "duplicate" not in str(err).lower() and "unique" not in str(err).lower():
-                    raise
+
+def article_rows(story_id: str, chapter_id: str, chapter: dict) -> list[dict]:
+    """한 장에 딸린 기사 연결 행. 같은 기사는 한 번만."""
+    out, seen = [], set()
+    for e in chapter["events"]:
+        # 기사 단위로 잘랐으므로 e 는 issue 다. 클러스터로 떨어진 경우만 대표 기사를 쓴다
+        issue_id = e.get("id") if "published_at" in e else e.get("representative_issue_id")
+        if not issue_id or issue_id in seen:
+            continue
+        seen.add(issue_id)
+        out.append({
+            "storyline_id": story_id,
+            "chapter_id": chapter_id,
+            "issue_id": issue_id,
+            "event_id": e.get("event_id") or e.get("id"),
+            "score": 1.0,
+            "stage": "rule",
+            "reason": f"{chapter['when']} 국면",
+        })
+    return out
+
+
+def _insert_articles(client, story_id: str, chapter_id: str, chapter: dict) -> None:
+    for row in article_rows(story_id, chapter_id, chapter):
+        try:
+            client.table("storyline_articles").insert(row).execute()
+        except Exception as err:
+            if "duplicate" not in str(err).lower() and "unique" not in str(err).lower():
+                raise
+
+
+def _relink_articles(client, story_id: str, chapters: list[dict]) -> bool:
+    """원고는 그대로 두고 기사만 장에 다시 붙인다 (LLM 호출 없음).
+
+    장 수가 DB 와 다르면 장 경계가 바뀐 것이라 손대지 않는다 — 그건 원고를 다시 써야 한다.
+    """
+    rows = client.table("storyline_chapters").select("id, position") \
+        .eq("storyline_id", story_id).execute().data
+    by_pos = {r["position"]: r["id"] for r in rows}
+    if sorted(by_pos) != [ch["position"] for ch in chapters]:
+        return False
+    client.table("storyline_articles").delete().eq("storyline_id", story_id).execute()
+    for ch in chapters:
+        _insert_articles(client, story_id, by_pos[ch["position"]], ch)
+    return True
 
 
 if __name__ == "__main__":
-    sys.exit(build(apply="--apply" in sys.argv, rewrite="--rewrite" in sys.argv))
+    sys.exit(build(apply="--apply" in sys.argv, rewrite="--rewrite" in sys.argv,
+                   relink="--relink" in sys.argv))
