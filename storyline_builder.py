@@ -220,6 +220,11 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
         draft = author(chapters, status, positions=positions)
         if not draft:
             failed += 1
+            if not prior:
+                # 새 묶음의 원고가 실패했다. 이 사건들을 덮던 옛 사안을 내리면
+                # 사건이 어느 사안에도 안 보이게 된다 — 옛 사안을 남긴다
+                # (2026-12-14: 강훈식 비서실장 사의 24건이 그렇게 사라졌다)
+                kept_ids |= covering_story_ids(client, [a.get("id") for a in articles])
             continue
 
         # slug 는 검색 유입의 주소다. **한 번 정하면 안 바꾼다.**
@@ -279,6 +284,8 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
         except Exception as e:
             failed += 1
             print(f"  [storyline] 저장 실패 ({slug}): {str(e)[:110]}")
+            if not prior:
+                kept_ids |= covering_story_ids(client, [a.get("id") for a in articles])
             continue
         db_slugs.add(slug)
         made += 1
@@ -314,6 +321,17 @@ def _all_clusters(client) -> list[dict]:
             "verified, first_reported_at, representative_issue_id, is_active")
     return fetch_all(lambda a, b: client.table("issue_clusters").select(cols)
                      .order("id").range(a, b).execute().data)
+
+
+def covering_story_ids(client, issue_ids: list) -> set[str]:
+    """이 기사들을 근거로 단 사안들."""
+    ids = [i for i in dict.fromkeys(issue_ids) if i]
+    out: set[str] = set()
+    for i in range(0, len(ids), 50):
+        rows = (client.table("storyline_articles").select("storyline_id")
+                .in_("issue_id", ids[i:i + 50]).execute().data) or []
+        out |= {r["storyline_id"] for r in rows if r.get("storyline_id")}
+    return out
 
 
 def orphan_ids(rows: list[dict], kept_ids: set[str]) -> list[str]:
