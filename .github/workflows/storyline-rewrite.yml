@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "dry-run: 출력만 / rewrite: 전부 다시 씀 / apply: 바뀐 사안만 쓰고 옛 사안 정리"
+        description: "dry-run: 출력만 / rewrite: 전부 다시 씀 / apply: 바뀐 사안만 쓰고 옛 사안 정리 / relink: apply + 원고 그대로인 사안의 기사를 장에 다시 붙임"
         type: choice
-        options: [dry-run, rewrite, apply]
+        options: [dry-run, rewrite, apply, relink]
         default: dry-run
 
 # 크롤러도 매 실행 끝에 사안을 다시 만든다. 둘이 겹치면 서로 덮어쓰므로 같은 그룹에서 줄을 세운다.
@@ -42,3 +42,7 @@ jobs:
       - name: 바뀐 사안만 쓰기
         if: ${{ inputs.mode == 'apply' }}
         run: python storyline_builder.py --apply
+      # 원고는 그대로 두고 장에서 떨어진 기사만 다시 붙인다 (LLM 호출은 바뀐 사안에만)
+      - name: 기사 다시 붙이기
+        if: ${{ inputs.mode == 'relink' }}
+        run: python storyline_builder.py --apply --relink
