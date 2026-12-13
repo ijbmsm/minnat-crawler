@@ -7,9 +7,10 @@ search.naver.com/search.naver?where=news&query=...&ds=2020.01.01&de=2020.12.31
 import re
 import time
 from datetime import datetime
-from html import unescape
 
 import httpx
+
+from text_clean import clean_text
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -48,9 +49,7 @@ MEDIA_LEAN = {
 
 
 def _clean(text: str) -> str:
-    text = unescape(text)
-    text = re.sub(r"<[^>]+>", "", text)
-    return text.strip()
+    return clean_text(text)
 
 
 def _detect_media(text: str) -> tuple[str, str]:

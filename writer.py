@@ -21,21 +21,48 @@ import anthropic
 
 from config import ANTHROPIC_API_KEY
 from expression_filter import filter_expression
-from model_caps import supports_prefill
+from model_caps import (
+    PRICES, QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, supports_prefill,
+)
 
 client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
-WRITER_VERSION = "w1"
+WRITER_VERSION = "w2"
 # 사람이 읽는 문장이다. 분류보다 여기가 체감 품질을 정한다.
-MODEL = "claude-sonnet-5"
+# 2026-12: Sonnet 5 → Sonnet 5.5. 거절(refusal) 이면 Sonnet 5 로 한 번 다시 쓴다.
+MODEL = QUALITY_MODEL
 
 USAGE = {"calls": 0, "input": 0, "output": 0, "cache_write": 0, "cache_read": 0}
-# Sonnet 5 단가 ($/MTok)
-_PRICE_IN, _PRICE_OUT = 2.00, 10.00
+_PRICE_IN, _PRICE_OUT = PRICES[MODEL]
 
-# ⚠️ Sonnet 5 는 assistant prefill 을 받지 않는다(400 — 2026-09-25 실측).
-#    그래서 서두가 붙을 수 있다고 보고 max_tokens 를 넉넉히 주고,
-#    응답에서 JSON 덩어리만 떼어낸다. 모델별 차이는 model_caps.py 에 모아 뒀다.
+# ⚠️ Sonnet 5 는 assistant prefill 을 받지 않는다(400 — 2026-09-25 실측). Sonnet 5.5 도 같다(공식 문서).
+#    대신 structured outputs 로 JSON 형식을 강제한다(OUTPUT_SCHEMA).
+#    그래도 _json_blob 은 남겨 둔다 — 펜스·서두가 붙어도 건진다.
+
+OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "headline": {"type": "string"},
+        "summary": {"type": "string"},
+        "next_branch": {
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "date": {"type": "string"},
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                    },
+                    "required": ["date", "title", "description"],
+                    "additionalProperties": False,
+                },
+                {"type": "null"},
+            ]
+        },
+    },
+    "required": ["headline", "summary", "next_branch"],
+    "additionalProperties": False,
+}
 
 
 def _system_prompt() -> str:
@@ -53,6 +80,23 @@ def _system_prompt() -> str:
 - 기사에 없는 내용은 절대 채워 넣지 않는다. **지어내는 것보다 짧은 게 낫다**
 - 진영을 편드는 어휘를 쓰지 않는다. 같은 사건을 진영만 바꿔 써도 문장이
   그대로여야 한다
+
+## 사람이 쓴 기사처럼 — AI 가 쓴 티를 내지 않는다
+
+독자는 기계가 쓴 문장을 금방 알아보고, 알아보는 순간 믿지 않는다.
+아래 버릇은 쓰지 않는다.
+
+- 상투어: "귀추가 주목된다", "관심이 쏠린다", "파장이 예상된다", "논란이 일고 있다"
+  (누가 문제 삼았는지 기사에 있으면 그 주체를 쓴다), "~라는 점에서 의미가 있다",
+  "이는 ~을 의미한다", "시사하는 바가 크다"
+- 접속사로 문단 열기: "한편,", "이에 따라", "이처럼", "아울러", "뿐만 아니라" 를 문장마다 붙이지 않는다
+- 번역투: "~에 있어서", "~을 가지다", "~에 대해서는", "~로 인해" 반복, "~되어지다"
+- 대구·수사: "A가 아니라 B다", "단순한 ~이 아니다", 세 개씩 늘어놓기
+- 같은 문장 끝을 연달아 쓰지 않는다 — "~했다. ~했다. ~했다." 대신
+  "밝혔다", "선고했다", "제출했다" 처럼 동작을 정확한 동사로 쓴다
+- 주어를 흐리지 않는다: "~것으로 알려졌다" 는 기사가 출처를 밝히지 않을 때만
+- 한 문장에 사실 하나. 한 문장은 60자 안팎에서 끊는다
+- 숫자·날짜·기관명은 기사에 있는 그대로 구체적으로 쓴다. "상당한 금액" 이 아니라 "5천만 원"
 
 ## headline — 30자 이내
 
@@ -105,7 +149,7 @@ def _system_prompt() -> str:
   예: "시한을 넘기면 대통령이 임명을 강행할 수 있고, 채택되면 즉시 임명
       절차로 넘어간다."
 
-## 출력 (설명 없이 JSON만)
+## 출력 (설명 없이 JSON만 — 형식은 시스템이 강제한다)
 
 {
   "headline": "30자 이내 한 줄",
@@ -123,7 +167,7 @@ _PREFILL = '{"headline":'
 
 
 def _text_of(message) -> str:
-    """응답에서 text 블록만 꺼낸다.
+    """응답에서 text 블록만 꺼낸다 (model_caps.text_of 와 같은 일).
 
     ⚠️ content[0] 을 쓰면 안 된다. Sonnet 5 는 첫 블록으로 ThinkingBlock 을 주고,
        거기엔 .text 가 없다. 2026-09-25 프로덕션 실행에서 집필 28건 중 7건이
@@ -193,23 +237,35 @@ def write(title: str, content: str, judgment: dict, _retry: bool = True) -> dict
         f"근거 문장: {judgment.get('evidence_sentence', '')}\n"
     )
 
-    prefill = supports_prefill(MODEL)
-    messages: list[dict] = [{"role": "user", "content": user}]
-    if prefill:
-        messages.append({"role": "assistant", "content": _PREFILL})
-
-    try:
+    def _call(model: str):
+        prefill = supports_prefill(model)
+        messages: list[dict] = [{"role": "user", "content": user}]
+        extra: dict = {}
+        if prefill:
+            messages.append({"role": "assistant", "content": _PREFILL})
+        else:
+            extra["output_config"] = json_output(OUTPUT_SCHEMA)
         message = client.messages.create(
-            model=MODEL,
-            max_tokens=1200,
+            model=model,
+            max_tokens=2000,
             system=[{
                 "type": "text",
                 "text": _system_prompt(),
                 "cache_control": {"type": "ephemeral"},
             }],
             messages=messages,
+            **extra,
         )
         _record(message)
+        return message, prefill
+
+    try:
+        message, prefill = _call(MODEL)
+        if is_refusal(message):
+            print(f"  [writer] {MODEL} 거절 → {QUALITY_FALLBACK_MODEL} 로 다시 쓴다")
+            message, prefill = _call(QUALITY_FALLBACK_MODEL)
+            if is_refusal(message):
+                return None
 
         raw = (_PREFILL if prefill else "") + _text_of(message)
         result = json.loads(_json_blob(raw))

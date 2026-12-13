@@ -11,6 +11,7 @@ import anthropic
 from actor_resolver import normalize_actor_name, resolve_actor
 from config import ANTHROPIC_API_KEY, ALL_CATEGORIES, detect_legislative_stage
 from expression_filter import filter_expression
+from model_caps import FAST_MODEL, PRICES, is_refusal, no_thinking_kwargs, text_of
 
 client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
@@ -18,7 +19,7 @@ client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 # raw_articles 에서 "현재 버전으로 아직 안 본 기사" 를 질의 하나로 뽑을 수 있다.
 # 프롬프트를 고치면 MODEL 이 같아도 prompt_hash 가 바뀐다 — 그게 재분석 트리거다.
 ANALYZER_VERSION = "v1.1"
-MODEL = "claude-haiku-4-5-20251001"
+MODEL = FAST_MODEL  # claude-haiku-5-5 (2026-12, Haiku 4.5 에서 교체)
 
 
 def prompt_hash() -> str:
@@ -35,8 +36,8 @@ LAST_SKIP: dict[str, str | None] = {"reason": None}
 # 토큰 사용량 누적. 비용이 보이지 않으면 아무도 초과를 눈치채지 못한다.
 USAGE = {"calls": 0, "input": 0, "output": 0, "cache_write": 0, "cache_read": 0}
 
-# Haiku 4.5 단가 ($/MTok). 캐시 쓰기 1.25x, 캐시 읽기 0.1x
-_PRICE_IN, _PRICE_OUT = 1.00, 5.00
+# 단가 ($/MTok). 캐시 쓰기 1.25x, 캐시 읽기 0.1x
+_PRICE_IN, _PRICE_OUT = PRICES[MODEL]
 
 
 def _skip(reason: str) -> None:
@@ -385,6 +386,8 @@ def analyze_article(
         message = client.messages.create(
             model=MODEL,
             max_tokens=1024,
+            # 짧은 분류라 생각은 끈다 — 켜 두면 생각 토큰이 max_tokens 를 먹어 JSON 이 잘린다
+            **no_thinking_kwargs(MODEL),
             system=[{
                 "type": "text",
                 "text": system_prompt,
@@ -398,7 +401,10 @@ def analyze_article(
 
         _record_usage(message)
 
-        text_resp = message.content[0].text.strip()
+        if is_refusal(message):
+            _skip("모델 거절")
+            return None
+        text_resp = text_of(message)
         if text_resp.startswith("```"):
             text_resp = text_resp.split("\n", 1)[1]
             text_resp = text_resp.rsplit("```", 1)[0]

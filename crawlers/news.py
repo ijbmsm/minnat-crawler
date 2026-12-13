@@ -13,6 +13,7 @@ from datetime import datetime
 from time import mktime
 
 from config import MEDIA_LEAN
+from text_clean import clean_text, clean_title, normalize_url
 
 # feedparser 기본 UA는 일부 언론사에서 차단된다
 USER_AGENT = (
@@ -111,9 +112,11 @@ def fetch_news_from_feed(feed_config: dict[str, str]) -> list[dict]:
         results: list[dict] = []
 
         for entry in feed.entries:
-            title = entry.get("title", "").strip()
-            summary = entry.get("summary", entry.get("description", "")).strip()
-            link = entry.get("link", "")
+            title = clean_title(entry.get("title", ""))
+            summary = clean_text(entry.get("summary", entry.get("description", "")))
+            link = normalize_url(entry.get("link", ""))
+            if not title or not link:
+                continue
 
             # 사설/칼럼 제외
             if _is_opinion(title):

@@ -1,0 +1,60 @@
+name: 관계 판정 평가
+
+# 관계 판정(relation_judge.py)을 규칙과 겹치지 않는 표본으로 잰다.
+#   1) 라벨 붙인 표본(tests/fixtures/relation_holdout.json)이 없으면 → DB 에서 표본을 뽑아 아티팩트로 올린다 (읽기만)
+#   2) 있으면 → Sonnet 5.5 로 판정하고 정밀도·재현율을 출력한다 (DB 에 쓰지 않는다)
+# 판정 코드나 표본이 바뀔 때만 돈다.
+on:
+  pull_request:
+    paths:
+      - relation_judge.py
+      - tests/fixtures/relation_holdout.json
+      - tests/fixtures/relation_holdout2.json
+      - tests/fixtures/relation_holdout2_exclude.json
+      - .github/workflows/relation-judge-eval.yml
+  workflow_dispatch:
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      NAVER_CLIENT_ID: x
+      NAVER_CLIENT_SECRET: x
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - name: 표본 뽑기 또는 채점
+        run: |
+          # 첫 표본: 문턱(medium)과 규칙 지우기를 이 표본을 보고 정했다 → 참고용
+          if [ -f tests/fixtures/relation_holdout.json ]; then
+            python relation_judge.py --eval tests/fixtures/relation_holdout.json | tee relation_eval.json
+          fi
+          # 두 번째 표본: 위 결정과 무관한 깨끗한 숫자. 라벨 붙인 파일이 없으면 뽑기만 한다
+          if [ -f tests/fixtures/relation_holdout2.json ]; then
+            echo "EVAL2_BEGIN"
+            python relation_judge.py --eval tests/fixtures/relation_holdout2.json | tee relation_eval2.json
+            echo "EVAL2_END"
+          else
+            python relation_judge.py --dump-holdout relation_holdout2_raw.json \
+              --exclude tests/fixtures/relation_holdout2_exclude.json --seed 20261214
+            # 아티팩트를 내려받지 못하는 환경에서도 로그로 읽을 수 있게 한 줄로 남긴다
+            echo "HOLDOUT_BEGIN $(gzip -9c relation_holdout2_raw.json | base64 -w0) HOLDOUT_END"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relation-judge
+          path: |
+            relation_holdout2_raw.json
+            relation_eval.json
+            relation_eval2.json
+          if-no-files-found: ignore
