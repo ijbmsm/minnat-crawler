@@ -35,7 +35,7 @@ MODEL = QUALITY_MODEL
 USAGE = {"calls": 0, "input": 0, "output": 0, "cache_write": 0, "cache_read": 0}
 _PRICE_IN, _PRICE_OUT = PRICES[MODEL]
 
-# ⚠️ Sonnet 5.x 는 assistant prefill 을 받지 않는다(400 — 2026-09-25 실측).
+# ⚠️ Sonnet 5 는 assistant prefill 을 받지 않는다(400 — 2026-09-25 실측). Sonnet 5.5 도 같다(공식 문서).
 #    대신 structured outputs 로 JSON 형식을 강제한다(OUTPUT_SCHEMA).
 #    그래도 _json_blob 은 남겨 둔다 — 펜스·서두가 붙어도 건진다.
 
