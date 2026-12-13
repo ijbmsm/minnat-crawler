@@ -20,9 +20,16 @@ def test_accepts_grounded_high_confidence():
     assert rj.accept(A, EARLY, j("earlier")) == ("earlier", None)
 
 
-def test_rejects_low_or_medium_confidence():
-    assert rj.accept(A, EARLY, j("earlier", "medium"))[0] == "none"
+def test_accepts_medium_rejects_low_confidence():
+    assert rj.accept(A, EARLY, j("earlier", "medium"))[0] == "earlier"
     assert rj.accept(A, EARLY, j("earlier", "low"))[0] == "none"
+
+
+def test_row_keeps_what_model_said():
+    none_row = rj.row_of(A, {"item": EARLY, "kind": "none", "raw": j("none"), "dropped": None})
+    assert none_row["said"] == "none" and none_row["kind"] == "none"
+    gated = rj.row_of(A, {"item": EARLY, "kind": "none", "raw": j("earlier", "low"), "dropped": "확신 low"})
+    assert gated["said"] == "earlier" and gated["kind"] == "none"
 
 
 def test_rejects_quote_not_in_source():

@@ -12,7 +12,7 @@
 
 틀린 연결보다 빈칸이 낫다. 그래서 받아들이는 조건이 좁다.
   1. 두 기사 본문에서 근거 문장을 **그대로** 인용해야 한다. 인용이 입력에 없으면 버린다.
-  2. 확신(confidence)이 high 일 때만 잇는다.
+  2. 확신(confidence)이 low 면 잇지 않는다 (high·medium 만 잇는다).
   3. 날짜 방향이 맞아야 한다. "앞선 원인" 인데 날짜가 뒤면 버린다.
 
 판정 결과는 `issue_relations` 에 쌓는다(minnat `supabase/032-issue-relations.sql`).
@@ -43,6 +43,13 @@ MAX_CANDIDATES = 12       # 한 번에 묻는 후보 수 — 많으면 판정이
 MIN_QUOTE = 4             # 인용이 이보다 짧으면 근거로 치지 않는다
 
 KINDS = ("earlier", "later", "other_side")
+
+# 2026-12-13 새 표본(규칙과 겹치지 않는 25개, 234쌍)에서 잰 값:
+#   high 만     → 정밀 10/10, 재현 10/25
+#   high+medium → 정밀 18/19, 재현 18/25  (틀린 1건은 '반론'과 '다음 단계'를 헷갈린 것)
+# medium 까지 받기로 한 건 이 표본을 보고 정한 것이라, 이 표본 숫자는 깨끗한 값이 아니다.
+# 깨끗한 값은 두 번째 표본(tests/fixtures/relation_holdout2.json)에서 잰다.
+ACCEPT_CONFIDENCE = ("high", "medium")
 
 SYSTEM = """한국 정치 기사 기록 서비스의 편집자다. 기준 기사 하나와 후보 기사 여러 개를 받는다.
 후보마다 기준 기사와 **같은 일의 앞뒤인지** 판정한다.
@@ -156,7 +163,7 @@ def accept(anchor: dict, other: dict, judged: dict) -> tuple[str, str | None]:
     rel = judged.get("relation")
     if rel not in KINDS:
         return "none", None
-    if judged.get("confidence") != "high":
+    if judged.get("confidence") not in ACCEPT_CONFIDENCE:
         return "none", f"확신 {judged.get('confidence')}"
     if not quote_in(judged.get("anchor_quote", ""), _body(anchor)):
         return "none", "기준 기사 인용이 원문에 없음"
@@ -286,6 +293,9 @@ def row_of(anchor: dict, result: dict) -> dict:
         "anchor_quote": raw.get("anchor_quote") if keep else None,
         "related_quote": raw.get("other_quote") if keep else None,
         "reason": raw.get("why") if keep else result.get("dropped"),
+        # 모델이 실제로 한 말 — 'none' 이면 "같은 일 아님"이라고 본 것이다.
+        # 사이트는 이 쌍을 겹치는 말 규칙이 이었더라도 지운다 (게이트에서 버린 것과 구분하려고 따로 둔다)
+        "said": raw.get("relation"),
         "confidence": raw.get("confidence"),
         "model": MODEL,
     }
