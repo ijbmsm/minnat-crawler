@@ -63,12 +63,16 @@ jobs:
         run: python -m pytest tests/ -q
 
       - name: Run crawler
+        id: crawl
         run: python main.py
 
       # 말이 안 겹치는 원인·결과·반론을 Sonnet 5.5 로 잇는다. 최근 2주 기사 중 아직 묻지 않은 쌍만.
       # issue_relations 테이블(minnat supabase/032)이 없으면 아무것도 하지 않고 넘어간다.
       # 실패해도 크롤 결과는 이미 저장됐으므로 잡을 실패시키지 않는다.
+      # 관계 판정은 임베딩을 쓰지 않는다. 크롤 단계가 임베딩 경고(exit 1)로 끝나도
+      # 저장된 기사는 있으므로 판정은 돌린다. 크롤 자체가 안 돌았거나 취소됐을 때만 건너뛴다.
       - name: Judge issue relations
+        if: ${{ !cancelled() && steps.crawl.outcome != 'skipped' }}
         continue-on-error: true
         timeout-minutes: 15
         run: python relation_judge.py --days 14 --max-anchors 40 --apply
