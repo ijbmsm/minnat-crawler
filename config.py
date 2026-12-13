@@ -112,6 +112,10 @@ CRIMINAL_STAGE_WEIGHT = {
 # ── 직책 가중치 ──
 # sync_politicians.GOVERNMENT_OFFICIALS 가 넣는 직책 문자열이 전부 여기 있어야 한다.
 # 빠지면 조용히 기본값 0.8 로 떨어져, 전직 대통령과 초선 의원이 같은 무게가 된다.
+# 현직 대통령. 기사가 "이 대통령"·"李대통령" 처럼 성으로만 부를 때 모델이 이 이름으로
+# 풀도록 프롬프트에 넣는다. 정권이 바뀌면 여기와 politicians.position 을 같이 고친다.
+CURRENT_PRESIDENT = "이재명"
+
 POSITION_WEIGHT = {
     "대통령": 1.2,
     "총리": 1.0,

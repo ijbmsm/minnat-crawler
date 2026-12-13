@@ -19,6 +19,7 @@
 신뢰를 무너뜨린다. 기간은 장 머리에 이미 표시되고, 날짜는 기사 목록이 각자 달고 나간다.
 금지로 끝내지 않고 정규식으로 한 번 더 검사한다(_has_specific_date).
 """
+from office_check import wrong_president_titles
 import json
 
 import anthropic
@@ -297,6 +298,7 @@ def _request(model: str, chapters: list[dict], status: str, max_tokens: int, fee
 
 def author(
     chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS, _feedback: list[str] | None = None,
+    positions: dict[str, str] | None = None,
 ) -> dict | None:
     """원고를 쓴다. 실패하면 None — 호출부는 사안을 만들지 않는다.
 
@@ -319,7 +321,7 @@ def author(
         # 잘린 건지 아닌지 갈라 읽는다. 뭉뚱그리면 원인이 안 보인다.
         if _max_tokens < _MAX_TOKENS_RETRY:
             print(f"  [author] 원고가 잘렸거나 형식이 깨졌다 — 한도를 {_MAX_TOKENS_RETRY} 로 올려 재시도: {e}")
-            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback)
+            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback, positions=positions)
         print(f"  [author] 원고 생성 실패: {e}")
         return None
 
@@ -327,7 +329,7 @@ def author(
         # 파싱은 됐는데 잘렸다 — 뒷장이 통째로 빠졌을 수 있다
         if _max_tokens < _MAX_TOKENS_RETRY:
             print(f"  [author] 응답이 한도에서 끊겼다 — {_MAX_TOKENS_RETRY} 로 재시도")
-            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback)
+            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback, positions=positions)
         print("  [author] 한도를 올려도 끊긴다 — 프롬프트가 너무 긴 사안이다")
 
     if not isinstance(data, dict) or not data.get("chapters"):
@@ -373,10 +375,20 @@ def author(
     # 기승전결 검사 — 역할대로 쓰지 않았으면 문제를 알려 주고 한 번 다시 쓴다.
     # 두 번째도 걸리면 버린다. 흐름이 틀린 사안 페이지는 없느니만 못하다.
     problems = check_structure(data, chapters, status)
+    # 직함 사실 검사 — "이 대통령" 을 같은 성의 다른 정치인으로 풀어
+    # "이준석 대통령" 이 들어간 사안 소개가 실렸다(2026-12 발견, 9건).
+    # 입력 장 문장에 그런 호칭이 없는데 원고에 나오면 지어낸 직함이다.
+    if positions:
+        wrong = sorted({p for t in texts for p in wrong_president_titles(t, positions)})
+        for phrase in wrong:
+            problems.append(
+                f"'{phrase}' — 이 사람은 대통령이 아니다. 기사 속 '이 대통령'·'李대통령' 은 "
+                f"현직 대통령이다. 직함을 입력 그대로 쓸 것"
+            )
     if problems:
         if _feedback is None:
             print(f"  [author] 기승전결 검사 {len(problems)}건 — 고쳐서 다시 쓴다: {problems[:3]}")
-            return author(chapters, status, _feedback=problems)
+            return author(chapters, status, _feedback=problems, positions=positions)
         print(f"  [author] 다시 써도 기승전결 검사에 걸렸다 — 폐기: {problems[:5]}")
         return None
 
