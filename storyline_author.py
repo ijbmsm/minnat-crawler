@@ -277,7 +277,9 @@ def _source_text(chapters: list[dict]) -> str:
 # 아니라 **중간에 끊긴** 것이다. 같은 한도로 재시도하면 또 끊긴다.
 # Sonnet 5.5 는 생각(thinking) 토큰도 이 한도 안에서 쓴다 — 예전보다 넉넉히 둔다.
 _MAX_TOKENS = 4000
-_MAX_TOKENS_RETRY = 8000
+# 2026-12-14: 한 사안이 8000 에서도 빈 응답이었다 — 생각이 한도를 다 쓰고 본문이
+# 0 자였다. 재시도는 드물어 비용 차이가 작으니 넉넉히 둔다.
+_MAX_TOKENS_RETRY = 16000
 
 
 def _text_of(message) -> str:
@@ -324,6 +326,11 @@ def author(
         data = json.loads(raw[start: end + 1] if 0 <= start < end else raw)
     except Exception as e:
         # 잘린 건지 아닌지 갈라 읽는다. 뭉뚱그리면 원인이 안 보인다.
+        r = locals().get("resp")
+        if r is not None:
+            usage = getattr(r, "usage", None)
+            print(f"  [author] stop_reason={getattr(r, 'stop_reason', None)} "
+                  f"output_tokens={getattr(usage, 'output_tokens', None)} text_len={len(locals().get('raw') or '')}")
         if _max_tokens < _MAX_TOKENS_RETRY:
             print(f"  [author] 원고가 잘렸거나 형식이 깨졌다 — 한도를 {_MAX_TOKENS_RETRY} 로 올려 재시도: {e}")
             return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback, positions=positions)
