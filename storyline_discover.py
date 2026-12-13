@@ -41,6 +41,17 @@ STOPWORDS = {
     "사건", "사퇴", "임명", "지명", "탄핵", "탄핵소추", "특별사면", "사면", "확정",
     "징역", "벌금", "위반", "개입", "공모", "지시", "정부", "여당", "야당", "민주당",
     "국민의힘", "청와대", "대법원", "헌법재판소", "1심", "2심", "항소심",
+    # 2026-12-13 추가 — 말뭉치가 95건에서 1,333건으로 커지자 의정 활동·서술어 명사가
+    # 사안 이름이 됐다("발의" 267건 한 덩어리, "지적"·"개최"·"처리"·"반박").
+    # 무엇을 했는지는 말하지만 **어떤 일인지**는 말하지 않는 낱말들이다.
+    "발의", "법안", "개정안", "대표발의", "법률안", "국감", "국감서", "국정감사",
+    "지적", "개최", "처리", "반박", "방문", "선언", "증가", "감소", "확대", "축소",
+    "추진", "주장", "가능성", "예고", "질의", "답변", "비공개", "공개", "투자",
+    "공공기관", "연내", "재산", "인력", "강조", "언급", "밝혀", "밝혔다", "설명",
+    "참석", "회의", "회동", "면담", "간담회", "기자회견", "입장", "우려", "검토",
+    "계획", "예정", "협의", "논의", "합의", "통과", "의결", "가결", "부결", "상정",
+    "본회의", "상임위", "위원회", "정기국회", "임시국회", "결의안", "출마", "당선",
+    "선거", "지방선거", "총선", "대선", "여야", "정치권", "당국", "관계자", "시민",
 }
 
 # 문서빈도 상한 — 이 비율을 넘게 나오면 흔한 말로 본다.
@@ -52,6 +63,10 @@ STOPWORDS = {
 # 0.35 로 올려도 안전한 이유: 이제 고리를 **2개 이상** 공유해야 잇기 때문에 흔한 말
 # 하나만으로는 사안이 만들어지지 않는다. 진짜 일반명사는 STOPWORDS 가 막는다.
 MAX_DOC_RATIO = 0.35
+# 비율과 별개로 **절대 상한**. 말뭉치가 커지면 비율 상한도 커져(1,333 × 0.35 = 466)
+# "발의" 같은 말이 고리로 남는다. 아래 group_events 가 40 건 넘게 나오는 낱말로는
+# 쌍을 만들지 않는데, 공유 개수를 셀 때는 여전히 세고 있었다 — 두 기준을 맞춘다.
+MAX_DOC_COUNT = 40
 # 최소 이만큼의 사건에 함께 나와야 사안을 잇는 고리로 인정한다
 MIN_DOC_COUNT = 2
 # 사건이 이보다 적으면 사안이 아니라 그냥 사건이다.
@@ -96,7 +111,7 @@ def distinctive_terms(events: list[dict]) -> dict[str, set[str]]:
         for t in terms:
             df[t] += 1
 
-    cap = max(MIN_DOC_COUNT, int(len(events) * MAX_DOC_RATIO))
+    cap = max(MIN_DOC_COUNT, min(int(len(events) * MAX_DOC_RATIO), MAX_DOC_COUNT))
     keep = {t for t, n in df.items() if MIN_DOC_COUNT <= n <= cap}
     return {eid: terms & keep for eid, terms in per_event.items()}
 
@@ -133,7 +148,7 @@ def group_events(events: list[dict], person_names: set[str] | None = None) -> li
 
     pairs: set[tuple[str, str]] = set()
     for ids in by_term.values():
-        if len(ids) > 40:   # 그래도 흔한 말이면 쌍을 만들지 않는다
+        if len(ids) > MAX_DOC_COUNT:   # 그래도 흔한 말이면 쌍을 만들지 않는다
             continue
         for i, a in enumerate(ids):
             for b in ids[i + 1:]:
@@ -159,7 +174,9 @@ def group_events(events: list[dict], person_names: set[str] | None = None) -> li
             for m in members:
                 for t in terms_by_event[m["id"]]:
                     counts[t] += 1
-            label = max(counts.items(), key=lambda kv: (kv[1], len(kv[0])))[0] if counts else "?"
+            # 같은 횟수면 **드문 낱말**이 이름이다 — "군공항" 이 "추진" 보다 그 사안을 말한다
+            label = max(counts.items(),
+                        key=lambda kv: (kv[1], -len(by_term.get(kv[0], ())), len(kv[0])))[0] if counts else "?"
             out.append((label, members))
 
     out = _merge_overlapping(out, raw, people)
