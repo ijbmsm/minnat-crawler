@@ -54,6 +54,10 @@ STOPWORDS = {
     "선거", "지방선거", "총선", "대선", "여야", "정치권", "당국", "관계자", "시민",
     "필요", "없다", "있다", "없어", "예외", "제안", "재개", "부처", "사의", "자진",
     "중단", "시행", "도입", "마련", "지원", "대응", "조치", "문제", "상황", "가운데",
+    # 2026-12-13: 정당 약칭과 다툼을 뜻하는 말. "국힘" 59건·"공방" 36건
+    "국힘", "민주", "혁신당", "조국혁신당", "개혁신당", "진보당", "공방", "충돌", "설전",
+    # 같은 날 추가 — 한 낱말 공유로 잇는 규칙(ANCHOR)이 생기자 드러난 서술 명사
+    "개선", "확보", "표명", "계류", "의지", "사과", "유감", "수상", "강화", "완화",
 }
 
 # 문서빈도 상한 — 이 비율을 넘게 나오면 흔한 말로 본다.
@@ -68,7 +72,7 @@ MAX_DOC_RATIO = 0.35
 # 비율과 별개로 **절대 상한**. 말뭉치가 커지면 비율 상한도 커져(1,333 × 0.35 = 466)
 # "발의" 같은 말이 고리로 남는다. 아래 group_events 가 40 건 넘게 나오는 낱말로는
 # 쌍을 만들지 않는데, 공유 개수를 셀 때는 여전히 세고 있었다 — 두 기준을 맞춘다.
-MAX_DOC_COUNT = 40
+MAX_DOC_COUNT = 80
 # 최소 이만큼의 사건에 함께 나와야 사안을 잇는 고리로 인정한다
 MIN_DOC_COUNT = 2
 # 사건이 이보다 적으면 사안이 아니라 그냥 사건이다.
@@ -121,6 +125,21 @@ def distinctive_terms(events: list[dict]) -> dict[str, set[str]]:
 # 두 사건을 잇는 데 필요한 공유 고리 수
 MIN_SHARED_TERMS = 2
 
+# 고리가 하나뿐이어도 잇는 "강한 낱말": 긴 고유명사(법안·기금 이름)이고, 드물고,
+# 두 사건이 가깝다. "미래대응기금 국감서 여야 공방" / "162조 미래대응기금" 처럼
+# 같은 사안이 그 이름 하나만 공유하는 일이 흔하다.
+STRONG_TERM_MIN_LEN = 5
+STRONG_TERM_MAX_DOCS = 15
+STRONG_TERM_MAX_GAP_DAYS = 30
+# 길어도 사안 이름이 아닌 꼴 — 청문회·협의회는 매번 다른 자리다
+STRONG_TERM_GENERIC_ENDINGS = ("청문회", "협의회", "간담회", "위원장", "병원", "회의")
+
+
+def _is_strong_term(term: str) -> bool:
+    return (len(term) >= STRONG_TERM_MIN_LEN
+            and not any(c.isdigit() or c in "·," for c in term)
+            and not term.endswith(STRONG_TERM_GENERIC_ENDINGS))
+
 
 def group_events(events: list[dict], person_names: set[str] | None = None) -> list[tuple[str, list[dict]]]:
     """사안 후보 목록. (대표 낱말, 사건들).
@@ -156,8 +175,15 @@ def group_events(events: list[dict], person_names: set[str] | None = None) -> li
             for b in ids[i + 1:]:
                 pairs.add((a, b) if a < b else (b, a))
 
+    def strong_link(shared: set[str], a: str, b: str) -> bool:
+        if not any(_is_strong_term(t) and len(by_term[t]) <= STRONG_TERM_MAX_DOCS for t in shared):
+            return False
+        wa, wb = _when(by_id[a]), _when(by_id[b])
+        return wa is not None and wb is not None and abs((wa - wb).days) <= STRONG_TERM_MAX_GAP_DAYS
+
     for a, b in pairs:
-        if len(terms_by_event[a] & terms_by_event[b]) >= MIN_SHARED_TERMS:
+        shared = terms_by_event[a] & terms_by_event[b]
+        if len(shared) >= MIN_SHARED_TERMS or (shared and strong_link(shared, a, b)):
             ra, rb = find(a), find(b)
             if ra != rb:
                 parent[rb] = ra
@@ -192,6 +218,13 @@ MERGE_SHARED_TERMS = 2
 # 낱말만 보면 "윤석열"을 공유한다는 이유로 이태원 참사(2022)와 비상계엄(2024)이
 # 한 사안이 된다. 쪼개진 같은 사안은 늘 시간이 붙어 있다(김승원 조각들은 같은 달).
 MERGE_MAX_GAP_DAYS = 180
+# 공유 낱말이 하나뿐이어도 그 낱말이 양쪽 사건의 이 비율(%) 이상에 나오면 같은 사안의
+# 조각으로 본다. 대신 기간이 더 붙어 있어야 한다.
+ANCHOR_SHARE = 80
+ANCHOR_MIN_LEN = 2
+ANCHOR_MAX_GAP_DAYS = 60
+# 그 낱말이 나오는 사건 중 이 비율 이상이 두 조각 안에 있어야 한다
+ANCHOR_CONCENTRATION = 0.4
 
 
 def _merge_overlapping(
@@ -218,25 +251,59 @@ def _merge_overlapping(
         for m in members:
             for t in terms_by_event.get(m["id"], ()):
                 counts[t] += 1
-        need = max(1, len(members) // 2)
+        # 두 건짜리 조각에서 "한 건에만 나온 낱말"까지 지문으로 치면 "개선"·"사과" 하나로
+        # 엉뚱한 조각이 붙는다. 최소 두 사건에 나와야 지문이다.
+        need = max(2, len(members) // 2) if len(members) >= 2 else 1
         return {t for t, n in counts.items() if n >= need}
 
-    merged: list[tuple[str, list[dict], set[str]]] = []
-    for label, members in groups:
-        sig = signature(members)
-        for i, (_, other_members, other_sig) in enumerate(merged):
-            shared = sig & other_sig
-            if (
-                len(shared) >= MERGE_SHARED_TERMS
-                and (shared - people)
-                and _time_gap_days(members, other_members) <= MERGE_MAX_GAP_DAYS
-            ):
-                combined = other_members + members
-                merged[i] = (merged[i][0], combined, signature(combined))
-                break
-        else:
-            merged.append((label, members, sig))
-    return [(label, members) for label, members, _ in merged]
+    def anchors(members: list[dict]) -> set[str]:
+        # 거의 모든 사건(ANCHOR_SHARE 이상)에 나오는 비인물 낱말 = 그 사안의 이름
+        counts: dict[str, int] = defaultdict(int)
+        for m in members:
+            for t in terms_by_event.get(m["id"], ()):
+                counts[t] += 1
+        need = max(2, -(-len(members) * ANCHOR_SHARE // 100))
+        return {t for t, n in counts.items()
+                if n >= need and t not in people and len(t) >= ANCHOR_MIN_LEN}
+
+    df: dict[str, int] = defaultdict(int)
+    for terms in terms_by_event.values():
+        for t in terms:
+            df[t] += 1
+
+    def concentrated(term: str, a: list[dict], b: list[dict]) -> bool:
+        # 그 낱말이 나오는 사건의 상당 부분이 이 두 조각 안에 있어야 한다.
+        # "표명"·"개선"·"확보" 는 두 조각 모두에 나와도 말뭉치 곳곳에 흩어져 있다.
+        inside = sum(1 for m in a + b if term in terms_by_event.get(m["id"], ()))
+        return df[term] > 0 and inside / df[term] >= ANCHOR_CONCENTRATION
+
+    def mergeable(a: list[dict], b: list[dict]) -> bool:
+        gap = _time_gap_days(a, b)
+        shared = signature(a) & signature(b)
+        if len(shared) >= MERGE_SHARED_TERMS and (shared - people) and gap <= MERGE_MAX_GAP_DAYS:
+            return True
+        # 같은 이름을 단 사안 조각. "조희대" 한 낱말만 공유하지만 양쪽 사건 거의 전부에
+        # 나온다 — 재제청·국감 출석·국정조사·탄핵이 한 사안의 국면들이다.
+        if gap > ANCHOR_MAX_GAP_DAYS:
+            return False
+        return any(concentrated(t, a, b) for t in anchors(a) & anchors(b))
+
+    items = [(label, list(members)) for label, members in groups]
+    # 합친 결과가 또 다른 조각과 합쳐질 수 있으므로 더 합칠 것이 없을 때까지 돈다
+    changed = True
+    while changed:
+        changed = False
+        out: list[tuple[str, list[dict]]] = []
+        for label, members in items:
+            for i, (olabel, other) in enumerate(out):
+                if mergeable(members, other):
+                    out[i] = (olabel, other + members)
+                    changed = True
+                    break
+            else:
+                out.append((label, members))
+        items = out
+    return items
 
 
 def _time_gap_days(a: list[dict], b: list[dict]) -> float:
