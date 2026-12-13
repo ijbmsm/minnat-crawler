@@ -26,6 +26,7 @@ import anthropic
 from config import ANTHROPIC_API_KEY
 from expression_filter import filter_expression
 from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, text_of
+from storyline_structure import STAGE_GUIDE, STAGES, chapter_stage, check_structure, lead_paragraphs
 
 client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
@@ -53,15 +54,17 @@ SYSTEM = """한국 정치 사건 기록 서비스의 편집자다. 주어진 사
    연도만 필요하면 "2024년"까지는 허용한다. 월·일은 절대 쓰지 않는다.
 
 
-이야기 흐름 (기승전결) — 처음 온 독자가 따라올 수 있게:
+이야기 흐름 (기승전결) — 처음 온 독자가 따라올 수 있게. **이 부분은 검사한다. 어기면 원고를 버린다.**
+- 장마다 역할(발단·전개·전환·지금·결말)이 이미 정해져 있다. 각 장의 stage 칸에 주어진 역할을 그대로 쓰고,
+  본문을 그 역할대로 쓴다. 역할 설명은 사건 목록의 각 장 머리에 있다.
 - blurb 는 한 문장으로 "무엇에서 시작해 지금 어디까지 왔는지"를 담는다.
-- lead 는 2~3문단, 순서를 지킨다.
-  1문단 = 발단: 첫 장에서 무엇이 처음 드러났나.
-  2문단 = 전개: 장이 넘어가며 단계가 어떻게 바뀌었나(의혹→수사→기소→재판처럼, 주어진 단계만).
-  3문단 = 지금 또는 결말: 마지막 장 기준의 상태. 진행 중이면 아직 정해지지 않은 것을 적되 전망하지 않는다.
-- 장 body 는 첫 문장에 그 장에서 새로 일어난 일, 다음 문장에 앞 장과 달라진 점(단계·주체)을 쓴다.
-- link 는 다음 장으로 넘어가는 다리다. 시간 연결어와 다음 장의 주체만 쓰고 결과를 미리 말하지 않는다.
-  예: "석 달 뒤, 사건은 법원으로 넘어갔다."
+- lead 는 세 칸이다. 칸마다 그 장 기록에 나오는 말(인물·기관·절차)로 쓴다.
+  origin = 발단: 1장에서 무엇이 처음 드러났나. 뒷일을 말하지 않는다.
+  development = 전개: 가운데 장들에서 단계가 어떻게 바뀌었나(의혹→수사→기소→재판처럼, 주어진 단계만).
+  now = 지금 또는 결말: 마지막 장 기준의 상태. 진행 중이면 아직 정해지지 않은 것을 적되 전망하지 않는다.
+- 장 body 는 첫 문장에 **그 장 기록에 있는** 새로 일어난 일, 다음 문장에 앞 장과 달라진 점(단계·주체)을 쓴다.
+- link 는 다음 장으로 넘어가는 다리다. 40자 안팎, 시간 연결어와 다음 장의 주체만 쓰고 결과를 미리 말하지 않는다.
+  예: "석 달 뒤, 사건은 법원으로 넘어갔다." 마지막 장 link 는 빈 문자열이다.
 
 사람이 쓴 글처럼:
 - "귀추가 주목된다", "파장이 일고 있다", "이는 ~을 의미한다", "시사하는 바가 크다" 같은 상투어를 쓰지 않는다.
@@ -77,7 +80,16 @@ OUTPUT_SCHEMA = {
         "title": {"type": "string"},
         "slug": {"type": "string"},
         "blurb": {"type": "string"},
-        "lead": {"type": "array", "items": {"type": "string"}},
+        "lead": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string"},
+                "development": {"type": "string"},
+                "now": {"type": "string"},
+            },
+            "required": ["origin", "development", "now"],
+            "additionalProperties": False,
+        },
         "figures": {
             "type": "array",
             "items": {
@@ -106,12 +118,13 @@ OUTPUT_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "position": {"type": "integer"},
+                    "stage": {"type": "string", "enum": list(STAGES)},
                     "title": {"type": "string"},
                     "body": {"type": "string"},
                     "link": {"type": "string"},
                     "causal": {"type": "boolean"},
                 },
-                "required": ["position", "title", "body", "link", "causal"],
+                "required": ["position", "stage", "title", "body", "link", "causal"],
                 "additionalProperties": False,
             },
         },
@@ -178,38 +191,48 @@ SCHEMA_HINT = """{
   "title": "사안 이름. 고유명사 중심, 평가어 금지",
   "slug": "URL 용 로마자 소문자 kebab. 고유명사를 로마자로 옮긴다. 예: daejangdong, gukjeongnongdan, bisang-gyeeom",
   "blurb": "한 문장 요지",
-  "lead": ["30초 요약 문단 2~3개"],
+  "lead": {"origin": "발단 문단", "development": "전개 문단", "now": "지금(또는 결말) 문단"},
   "figures": [{"value": "4,040억", "label": "민간 배당액"}],
   "people": [{"name": "이름", "role": "한 문장 역할", "chapter_positions": [1, 2]}],
-  "chapters": [{"position": 1, "title": "문장형 제목", "body": "2~3문장",
+  "chapters": [{"position": 1, "stage": "그 장에 주어진 역할 그대로", "title": "문장형 제목", "body": "2~3문장",
                 "link": "다음 장으로 잇는 한 줄. 마지막 장은 빈 문자열",
                 "causal": false}],
   "outcome": {"label": "결말 한 줄", "description": "두세 문장"} 또는 null
 }"""
 
 
-def _chapter_block(position: int, when: str, grade: str, events: list[dict]) -> str:
+def _chapter_block(position: int, when: str, grade: str, events: list[dict], stage: str = "") -> str:
     """LLM 에 넘기는 재료.
 
     **날짜를 넘기지 않는다.** 우리가 가진 건 보도일이고 사건 발생일이 아니다.
     넘기면 모델이 그걸 발생일로 바꿔 쓴다(실제로 그랬다). 순서만 알려 준다.
     """
-    lines = [f"[{position}장] 기간 {when} · 근거등급 {grade}"]
+    head = f"[{position}장] 기간 {when} · 근거등급 {grade}"
+    if stage:
+        head += f" · 역할 {stage} — {STAGE_GUIDE[stage]}"
+    lines = [head]
     for i, e in enumerate(events, 1):
         stage = e.get("criminal_stage") or "-"
         lines.append(f"  {i}) 단계={stage} 행위자={e.get('actor_name') or '?'} : {e.get('summary') or ''}")
     return "\n".join(lines)
 
 
-def build_prompt(chapters: list[dict], status: str) -> str:
-    blocks = [_chapter_block(c["position"], c["when"], c["grade"], c["events"]) for c in chapters]
+def build_prompt(chapters: list[dict], status: str, feedback: list[str] | None = None) -> str:
+    n = len(chapters)
+    blocks = [
+        _chapter_block(c["position"], c["when"], c["grade"], c["events"], chapter_stage(i, n, status))
+        for i, c in enumerate(chapters)
+    ]
     tail = "이 사안은 아직 진행 중이다. outcome 은 null 로 둔다."
     if status == "closed":
         tail = "이 사안은 종결됐다. outcome 을 반드시 채운다. 무죄·혐의없음·사면도 결말이다."
+    fix = ""
+    if feedback:
+        fix = "\n\n지난 원고는 검사에서 이렇게 걸렸다. 이것을 고쳐 처음부터 다시 쓴다:\n" + "\n".join(f"- {f}" for f in feedback)
     return (
         "사건 목록:\n" + "\n\n".join(blocks) +
-        f"\n\n장은 {len(chapters)}개로 이미 정해졌다. 장을 합치거나 나누지 않는다.\n"
-        f"{tail}\n\n이 형식으로 답한다:\n{SCHEMA_HINT}"
+        f"\n\n장은 {n}개로 이미 정해졌다. 장을 합치거나 나누지 않는다.\n"
+        f"{tail}{fix}\n\n이 형식으로 답한다:\n{SCHEMA_HINT}"
     )
 
 
@@ -262,27 +285,29 @@ def _text_of(message) -> str:
     return text_of(message)
 
 
-def _request(model: str, chapters: list[dict], status: str, max_tokens: int):
+def _request(model: str, chapters: list[dict], status: str, max_tokens: int, feedback: list[str] | None = None):
     return client.messages.create(
         model=model,
         max_tokens=max_tokens,
         system=SYSTEM,
-        messages=[{"role": "user", "content": build_prompt(chapters, status)}],
+        messages=[{"role": "user", "content": build_prompt(chapters, status, feedback)}],
         output_config=json_output(OUTPUT_SCHEMA),
     )
 
 
-def author(chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS) -> dict | None:
+def author(
+    chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS, _feedback: list[str] | None = None,
+) -> dict | None:
     """원고를 쓴다. 실패하면 None — 호출부는 사안을 만들지 않는다.
 
     잘려서 실패하면 한도를 키워 **한 번만** 다시 쓴다. 두 번은 안 한다 —
     두 번째도 잘릴 만큼 긴 사안이면 한도가 아니라 프롬프트 문제다.
     """
     try:
-        resp = _request(MODEL, chapters, status, _max_tokens)
+        resp = _request(MODEL, chapters, status, _max_tokens, _feedback)
         if is_refusal(resp):
             print(f"  [author] {MODEL} 거절 → {QUALITY_FALLBACK_MODEL} 로 다시 쓴다")
-            resp = _request(QUALITY_FALLBACK_MODEL, chapters, status, _max_tokens)
+            resp = _request(QUALITY_FALLBACK_MODEL, chapters, status, _max_tokens, _feedback)
             if is_refusal(resp):
                 return None
         truncated = getattr(resp, "stop_reason", None) == "max_tokens"
@@ -294,7 +319,7 @@ def author(chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS) ->
         # 잘린 건지 아닌지 갈라 읽는다. 뭉뚱그리면 원인이 안 보인다.
         if _max_tokens < _MAX_TOKENS_RETRY:
             print(f"  [author] 원고가 잘렸거나 형식이 깨졌다 — 한도를 {_MAX_TOKENS_RETRY} 로 올려 재시도: {e}")
-            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY)
+            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback)
         print(f"  [author] 원고 생성 실패: {e}")
         return None
 
@@ -302,7 +327,7 @@ def author(chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS) ->
         # 파싱은 됐는데 잘렸다 — 뒷장이 통째로 빠졌을 수 있다
         if _max_tokens < _MAX_TOKENS_RETRY:
             print(f"  [author] 응답이 한도에서 끊겼다 — {_MAX_TOKENS_RETRY} 로 재시도")
-            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY)
+            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback)
         print("  [author] 한도를 올려도 끊긴다 — 프롬프트가 너무 긴 사안이다")
 
     if not isinstance(data, dict) or not data.get("chapters"):
@@ -313,7 +338,11 @@ def author(chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS) ->
     data["title"] = _clean(data.get("title", ""))
     data["slug"] = _safe_slug(data.get("slug"))
     data["blurb"] = _clean(data.get("blurb", ""))
-    data["lead"] = [t for t in (_clean(x) for x in data.get("lead", [])) if t]
+    lead = data.get("lead")
+    if isinstance(lead, dict):
+        data["lead"] = {k: _clean(lead.get(k, "")) for k in ("origin", "development", "now")}
+    else:
+        data["lead"] = [t for t in (_clean(x) for x in (lead or [])) if t]
     for ch in data["chapters"]:
         ch["title"] = _clean(ch.get("title", ""))
         ch["body"] = _clean(ch.get("body", ""))
@@ -330,7 +359,7 @@ def author(chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS) ->
     # 날짜 조작 검사 — 입력에 없는 날짜가 나오면 그 원고는 버린다.
     # 틀린 날짜가 실린 페이지는 없느니만 못하다
     source = _source_text(chapters)
-    texts = [data["blurb"], *data["lead"]]
+    texts = [data["blurb"], *lead_paragraphs(data["lead"])]
     for ch in data["chapters"]:
         texts += [ch["title"], ch["body"], ch["link"]]
     if isinstance(data.get("outcome"), dict):
@@ -340,4 +369,16 @@ def author(chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS) ->
     if bad:
         print(f"  [author] 입력에 없는 날짜 — 폐기: {sorted(set(bad))}")
         return None
+
+    # 기승전결 검사 — 역할대로 쓰지 않았으면 문제를 알려 주고 한 번 다시 쓴다.
+    # 두 번째도 걸리면 버린다. 흐름이 틀린 사안 페이지는 없느니만 못하다.
+    problems = check_structure(data, chapters, status)
+    if problems:
+        if _feedback is None:
+            print(f"  [author] 기승전결 검사 {len(problems)}건 — 고쳐서 다시 쓴다: {problems[:3]}")
+            return author(chapters, status, _feedback=problems)
+        print(f"  [author] 다시 써도 기승전결 검사에 걸렸다 — 폐기: {problems[:5]}")
+        return None
+
+    data["lead"] = lead_paragraphs(data["lead"])
     return data
