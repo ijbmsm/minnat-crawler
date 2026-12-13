@@ -364,9 +364,40 @@ def _hide_orphans(client, rows: list[dict], kept_ids: set[str], groups: int) -> 
     if not should_hide_orphans(len(kept_ids), groups):
         print(f"  [storyline] 이번에 남긴 사안 {len(kept_ids)}/{groups} — 너무 적어 옛 사안 {len(ids)}개를 내리지 않는다")
         return 0
+    links = fetch_all(lambda a, b: client.table("storyline_articles")
+                      .select("storyline_id, issue_id").range(a, b).execute().data)
+    keep = set(ids) - set(superseded(ids, links, kept_ids))
+    if keep:
+        print(f"  [storyline] 새 사안이 덮지 못한 옛 사안 {len(keep)}개는 남긴다")
+    ids = [i for i in ids if i not in keep]
     for i in range(0, len(ids), 50):
         client.table("storylines").update({"hidden": True}).in_("id", ids[i:i + 50]).execute()
     return len(ids)
+
+
+# 옛 사안의 기사 중 이 비율 이상을 새 사안이 이어받았으면 옛 사안을 내린다
+SUPERSEDED_SHARE = 0.5
+
+
+def superseded(orphans: list[str], links: list[dict], kept_ids: set[str]) -> list[str]:
+    """주인을 잃은 사안 중 **새 사안이 이어받은** 것만.
+
+    묶음 규칙이 바뀌면 어떤 사건들은 어느 묶음에도 들지 않게 된다. 그 사건들을
+    덮던 옛 사안까지 내리면 사건이 사이트 어디에서도 사안으로 안 보인다
+    (2026-12-14: 강훈식 비서실장 사의 24건, 신천지 관련 14건이 그렇게 사라졌다).
+    """
+    covered = {l["issue_id"] for l in links if l.get("storyline_id") in kept_ids}
+    mine: dict[str, set] = {}
+    for l in links:
+        if l.get("storyline_id") in orphans:
+            mine.setdefault(l["storyline_id"], set()).add(l["issue_id"])
+    out = []
+    for sid in orphans:
+        issues = mine.get(sid, set())
+        # 기사가 하나도 안 붙은 옛 사안은 보일 이유가 없다
+        if not issues or len(issues & covered) / len(issues) >= SUPERSEDED_SHARE:
+            out.append(sid)
+    return out
 
 
 def _articles_of(client, clusters: list[dict]) -> list[dict]:
