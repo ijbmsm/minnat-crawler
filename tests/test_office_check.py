@@ -90,3 +90,11 @@ class TestFetchAll:
             calls.append(a)
             return data[a:b + 1]
         assert fetch_all(q, page=1000) == data and calls == [0, 1000, 2000]
+
+
+def test_묶음을_절반도_못_남기면_내리지_않는다():
+    from storyline_builder import should_hide_orphans
+    assert should_hide_orphans(96, 96)
+    assert should_hide_orphans(50, 96)
+    assert not should_hide_orphans(10, 96)
+    assert not should_hide_orphans(0, 0)

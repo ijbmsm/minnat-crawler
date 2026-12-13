@@ -284,7 +284,7 @@ def build(apply: bool, rewrite: bool = False) -> int:
 
     hidden_n = 0
     if apply and _has_fp and groups:
-        hidden_n = _hide_orphans(client, all_rows, kept_ids)
+        hidden_n = _hide_orphans(client, all_rows, kept_ids, len(groups))
 
     verb = "만들 예정" if not apply else "생성"
     line = f"\n{verb} {made}개 · 건너뜀 {skipped} · 실패 {failed}"
@@ -317,12 +317,18 @@ def orphan_ids(rows: list[dict], kept_ids: set[str]) -> list[str]:
     return [r["id"] for r in rows if r["id"] not in kept_ids and not r.get("hidden")]
 
 
-# 한 번에 이보다 많이 내리려 하면 뭔가 잘못된 것이다(사건 조회가 비었다든가).
-# 그때는 아무것도 내리지 않고 경고만 한다
-_ORPHAN_HIDE_MAX_RATIO = 0.6
+# 이번 실행이 묶음의 이 비율도 사안으로 남기지 못했으면 뭔가 잘못된 것이다
+# (원고 호출이 줄줄이 실패했다든가). 그때는 옛 사안을 내리지 않는다.
+# 내리는 **수**로 막지 않는 이유: 묶음 규칙을 고치면 거의 모든 사안의 신원이
+# 바뀌는 게 정상이고, 그때 옛 사안을 못 내리면 중복이 통째로 두 벌이 된다.
+_ORPHAN_MIN_KEPT_RATIO = 0.5
 
 
-def _hide_orphans(client, rows: list[dict], kept_ids: set[str]) -> int:
+def should_hide_orphans(kept: int, groups: int) -> bool:
+    return groups > 0 and kept >= max(1, int(groups * _ORPHAN_MIN_KEPT_RATIO))
+
+
+def _hide_orphans(client, rows: list[dict], kept_ids: set[str], groups: int) -> int:
     """주인을 잃은 옛 사안을 내린다(지우지 않는다).
 
     사안의 신원은 사건 묶음이다(group_key). 묶음이 바뀌면 — 사건이 합쳐지거나
@@ -333,9 +339,8 @@ def _hide_orphans(client, rows: list[dict], kept_ids: set[str]) -> int:
     ids = orphan_ids(rows, kept_ids)
     if not ids:
         return 0
-    visible = sum(1 for r in rows if not r.get("hidden"))
-    if visible and len(ids) / visible > _ORPHAN_HIDE_MAX_RATIO:
-        print(f"  [storyline] 고아 사안 {len(ids)}/{visible} — 비율이 너무 높아 내리지 않는다")
+    if not should_hide_orphans(len(kept_ids), groups):
+        print(f"  [storyline] 이번에 남긴 사안 {len(kept_ids)}/{groups} — 너무 적어 옛 사안 {len(ids)}개를 내리지 않는다")
         return 0
     for i in range(0, len(ids), 50):
         client.table("storylines").update({"hidden": True}).in_("id", ids[i:i + 50]).execute()
