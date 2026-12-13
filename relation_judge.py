@@ -400,9 +400,14 @@ def score(sets: list[dict], predicted: dict[tuple[str, str], str]) -> dict:
 def eval_holdout(path: str) -> dict:
     data = json.load(open(path, encoding="utf-8"))
     sets = [s for s in data["sets"] if s.get("labels")]
-    predicted, dropped = {}, []
-    for s in sets:
+    predicted, dropped, said = {}, [], []
+    for si, s in enumerate(sets):
+        idx = {c["id"]: ci for ci, c in enumerate(s["candidates"])}
         for r in judge(s["anchor"], s["candidates"]):
+            raw = r.get("raw") or {}
+            if raw.get("relation") in KINDS:
+                # 모델이 관계라고 말한 쌍 전부 (게이트 통과 여부와 무관) — 문턱을 바꿨을 때를 따로 계산하려고
+                said.append([si, idx[r["item"]["id"]], raw["relation"], raw.get("confidence"), r.get("dropped")])
             predicted[(s["anchor"]["id"], r["item"]["id"])] = r["kind"]
             if r.get("dropped") and r.get("raw") and r["raw"].get("relation") in KINDS:
                 dropped.append({"other": r["item"]["title"][:50], "said": r["raw"]["relation"], "why": r["dropped"]})
@@ -414,6 +419,7 @@ def eval_holdout(path: str) -> dict:
         for s in sets for c in s["candidates"]
         if s["labels"].get(c["id"]) == "unsure" and predicted.get((s["anchor"]["id"], c["id"]), "none") in KINDS
     ]
+    result["said"] = said
     result["sets"] = len(sets)
     return result
 
