@@ -296,6 +296,11 @@ def _request(model: str, chapters: list[dict], status: str, max_tokens: int, fee
     )
 
 
+def is_soft_problem(problem: str) -> bool:
+    """두 번째 원고에서도 남아 있으면 넘어가는 흠 — 흐름·사실이 아니라 문체다."""
+    return problem.startswith("같은 끝말")
+
+
 def author(
     chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS, _feedback: list[str] | None = None,
     positions: dict[str, str] | None = None,
@@ -389,8 +394,14 @@ def author(
         if _feedback is None:
             print(f"  [author] 기승전결 검사 {len(problems)}건 — 고쳐서 다시 쓴다: {problems[:3]}")
             return author(chapters, status, _feedback=problems, positions=positions)
-        print(f"  [author] 다시 써도 기승전결 검사에 걸렸다 — 폐기: {problems[:5]}")
-        return None
+        if all(is_soft_problem(p) for p in problems):
+            # 끝말 반복 같은 문체 흠만 남았으면 싣는다. 사안이 통째로 빠지면
+            # 그 사건들을 덮던 옛 사안까지 고아로 내려가 더 큰 손실이 난다
+            # (2026-12-14: 3건이 '했다' 반복만으로 폐기됐다)
+            print(f"  [author] 문체 흠만 남았다 — 그대로 싣는다: {problems[:3]}")
+        else:
+            print(f"  [author] 다시 써도 기승전결 검사에 걸렸다 — 폐기: {problems[:5]}")
+            return None
 
     data["lead"] = lead_paragraphs(data["lead"])
     return data
