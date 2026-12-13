@@ -25,11 +25,15 @@ import anthropic
 
 from config import ANTHROPIC_API_KEY
 from expression_filter import filter_expression
+from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, text_of
 
 client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
-MODEL = "claude-haiku-4-5-20251001"
-PREFILL = "{"
+# 2026-12: Haiku 4.5 → Sonnet 5.5. 사안 페이지는 사람이 처음부터 끝까지 읽는 글이라
+# 문장 품질이 체류 시간을 정한다. 사안은 구성이 바뀔 때만 다시 쓰므로(fingerprint)
+# 호출 수가 적다 — 단가가 올라도 총액은 작다.
+# Sonnet 5.5 는 prefill 을 받지 않는다(400). 형식은 structured outputs 로 강제한다.
+MODEL = QUALITY_MODEL
 
 SYSTEM = """한국 정치 사건 기록 서비스의 편집자다. 주어진 사건 목록으로 '사안 원고'를 쓴다.
 
@@ -48,7 +52,84 @@ SYSTEM = """한국 정치 사건 기록 서비스의 편집자다. 주어진 사
    주어진 날짜는 보도 시점이라 사건 발생일이 아니다. 기간은 장 머리에 이미 표시된다.
    연도만 필요하면 "2024년"까지는 허용한다. 월·일은 절대 쓰지 않는다.
 
+
+이야기 흐름 (기승전결) — 처음 온 독자가 따라올 수 있게:
+- blurb 는 한 문장으로 "무엇에서 시작해 지금 어디까지 왔는지"를 담는다.
+- lead 는 2~3문단, 순서를 지킨다.
+  1문단 = 발단: 첫 장에서 무엇이 처음 드러났나.
+  2문단 = 전개: 장이 넘어가며 단계가 어떻게 바뀌었나(의혹→수사→기소→재판처럼, 주어진 단계만).
+  3문단 = 지금 또는 결말: 마지막 장 기준의 상태. 진행 중이면 아직 정해지지 않은 것을 적되 전망하지 않는다.
+- 장 body 는 첫 문장에 그 장에서 새로 일어난 일, 다음 문장에 앞 장과 달라진 점(단계·주체)을 쓴다.
+- link 는 다음 장으로 넘어가는 다리다. 시간 연결어와 다음 장의 주체만 쓰고 결과를 미리 말하지 않는다.
+  예: "석 달 뒤, 사건은 법원으로 넘어갔다."
+
+사람이 쓴 글처럼:
+- "귀추가 주목된다", "파장이 일고 있다", "이는 ~을 의미한다", "시사하는 바가 크다" 같은 상투어를 쓰지 않는다.
+- 문장마다 "한편,", "이에 따라", "아울러" 로 시작하지 않는다. 번역투("~에 있어서", "~을 가지다")를 쓰지 않는다.
+- 같은 어미를 연달아 쓰지 않는다. "밝혔다·기소했다·제출했다" 처럼 동작을 정확한 동사로 쓴다.
+- 한 문장에 사실 하나. 60자 안팎에서 끊는다.
+
 JSON 만 출력한다. 다른 말을 덧붙이지 않는다."""
+
+OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "slug": {"type": "string"},
+        "blurb": {"type": "string"},
+        "lead": {"type": "array", "items": {"type": "string"}},
+        "figures": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"value": {"type": "string"}, "label": {"type": "string"}},
+                "required": ["value", "label"],
+                "additionalProperties": False,
+            },
+        },
+        "people": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "role": {"type": "string"},
+                    "chapter_positions": {"type": "array", "items": {"type": "integer"}},
+                },
+                "required": ["name", "role", "chapter_positions"],
+                "additionalProperties": False,
+            },
+        },
+        "chapters": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "position": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "body": {"type": "string"},
+                    "link": {"type": "string"},
+                    "causal": {"type": "boolean"},
+                },
+                "required": ["position", "title", "body", "link", "causal"],
+                "additionalProperties": False,
+            },
+        },
+        "outcome": {
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {"label": {"type": "string"}, "description": {"type": "string"}},
+                    "required": ["label", "description"],
+                    "additionalProperties": False,
+                },
+                {"type": "null"},
+            ]
+        },
+    },
+    "required": ["title", "slug", "blurb", "lead", "figures", "people", "chapters", "outcome"],
+    "additionalProperties": False,
+}
 
 import re as _re
 
@@ -170,17 +251,25 @@ def _source_text(chapters: list[dict]) -> str:
 # 사안이 길면 2,000 토큰에서 잘린다. 2026-09-30 실행에서 실제로 그랬다 —
 # `Expecting ',' delimiter: line 44 column 6 (char 2368)` 는 JSON 이 깨진 게
 # 아니라 **중간에 끊긴** 것이다. 같은 한도로 재시도하면 또 끊긴다.
-_MAX_TOKENS = 2000
-_MAX_TOKENS_RETRY = 4000
+# Sonnet 5.5 는 생각(thinking) 토큰도 이 한도 안에서 쓴다 — 예전보다 넉넉히 둔다.
+_MAX_TOKENS = 4000
+_MAX_TOKENS_RETRY = 8000
 
 
 def _text_of(message) -> str:
-    """text 블록만 꺼낸다. content[0] 을 쓰지 않는다 — 모델에 따라 첫 블록이
-    thinking 일 수 있다 (writer.py 에서 같은 실수로 7건을 잃었다)."""
-    for block in getattr(message, "content", None) or []:
-        if getattr(block, "type", None) == "text":
-            return getattr(block, "text", "") or ""
-    return ""
+    """text 블록만 꺼낸다. content[0] 을 쓰지 않는다 — 첫 블록이 thinking 일 수 있다
+    (writer.py 에서 같은 실수로 7건을 잃었다)."""
+    return text_of(message)
+
+
+def _request(model: str, chapters: list[dict], status: str, max_tokens: int):
+    return client.messages.create(
+        model=model,
+        max_tokens=max_tokens,
+        system=SYSTEM,
+        messages=[{"role": "user", "content": build_prompt(chapters, status)}],
+        output_config=json_output(OUTPUT_SCHEMA),
+    )
 
 
 def author(chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS) -> dict | None:
@@ -190,20 +279,17 @@ def author(chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS) ->
     두 번째도 잘릴 만큼 긴 사안이면 한도가 아니라 프롬프트 문제다.
     """
     try:
-        resp = client.messages.create(
-            model=MODEL,
-            max_tokens=_max_tokens,
-            system=SYSTEM,
-            messages=[
-                {"role": "user", "content": build_prompt(chapters, status)},
-                {"role": "assistant", "content": PREFILL},
-            ],
-        )
+        resp = _request(MODEL, chapters, status, _max_tokens)
+        if is_refusal(resp):
+            print(f"  [author] {MODEL} 거절 → {QUALITY_FALLBACK_MODEL} 로 다시 쓴다")
+            resp = _request(QUALITY_FALLBACK_MODEL, chapters, status, _max_tokens)
+            if is_refusal(resp):
+                return None
         truncated = getattr(resp, "stop_reason", None) == "max_tokens"
-        raw = PREFILL + _text_of(resp)
-        # 뒤에 설명이 붙어도 JSON 만 떼어낸다
-        end = raw.rfind("}")
-        data = json.loads(raw[: end + 1] if end > 0 else raw)
+        raw = _text_of(resp)
+        # 형식은 강제되지만, 앞뒤에 무언가 붙어도 JSON 만 떼어낸다
+        start, end = raw.find("{"), raw.rfind("}")
+        data = json.loads(raw[start: end + 1] if 0 <= start < end else raw)
     except Exception as e:
         # 잘린 건지 아닌지 갈라 읽는다. 뭉뚱그리면 원인이 안 보인다.
         if _max_tokens < _MAX_TOKENS_RETRY:

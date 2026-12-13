@@ -12,6 +12,8 @@
 사용:
     python storyline_builder.py            # 드라이런
     python storyline_builder.py --apply
+    python storyline_builder.py --apply --rewrite   # 구성이 같아도 원고를 전부 다시 쓴다
+                                                    # (모델·프롬프트를 바꾼 뒤 한 번)
 """
 import hashlib
 import re
@@ -133,7 +135,7 @@ def _tables_ready(client) -> bool:
         return False
 
 
-def build(apply: bool) -> int:
+def build(apply: bool, rewrite: bool = False) -> int:
     client = get_client()
     if apply and not _tables_ready(client):
         return 0
@@ -203,7 +205,7 @@ def build(apply: bool) -> int:
         # 예전에는 이 비교가 아예 없어서 3시간마다 사안 전부를 다시 썼다
         # (실측: 사안 후보 25개 × 하루 8회 = 200회). 비용도 비용이지만 제목과
         # 요약이 매번 바뀌어 같은 사안이 읽을 때마다 다른 글이었다.
-        if prior and _has_fp and prior.get("fingerprint") == fp:
+        if prior and _has_fp and prior.get("fingerprint") == fp and not rewrite:
             skipped += 1
             continue
 
@@ -368,4 +370,4 @@ def _replace_chapters(client, story_id: str, chapters: list[dict], draft: dict) 
 
 
 if __name__ == "__main__":
-    sys.exit(build(apply="--apply" in sys.argv))
+    sys.exit(build(apply="--apply" in sys.argv, rewrite="--rewrite" in sys.argv))

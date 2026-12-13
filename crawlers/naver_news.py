@@ -7,10 +7,9 @@
 import os
 import httpx
 from datetime import datetime
-from html import unescape
-import re
 
 from config import MEDIA_LEAN, media_from_url
+from text_clean import clean_text, clean_title, normalize_url
 
 NAVER_CLIENT_ID = os.environ.get("NAVER_CLIENT_ID", "")
 NAVER_CLIENT_SECRET = os.environ.get("NAVER_CLIENT_SECRET", "")
@@ -44,10 +43,8 @@ OPINION_KEYWORDS = [
 
 
 def _clean_html(text: str) -> str:
-    """HTML 태그 및 엔티티 제거"""
-    text = unescape(text)
-    text = re.sub(r"<[^>]+>", "", text)
-    return text.strip()
+    """HTML 태그 및 엔티티 제거 — text_clean 한 곳에서 처리한다"""
+    return clean_text(text)
 
 
 def _detect_media(origin_url: str) -> tuple[str, str]:
@@ -85,7 +82,7 @@ def search_news(query: str, display: int = 20) -> list[dict]:
 
         results: list[dict] = []
         for item in data.get("items", []):
-            title = _clean_html(item.get("title", ""))
+            title = clean_title(item.get("title", ""))
             description = _clean_html(item.get("description", ""))
 
             # 사설/칼럼 제외
@@ -105,7 +102,7 @@ def search_news(query: str, display: int = 20) -> list[dict]:
             results.append({
                 "title": title,
                 "summary": description[:500],
-                "source_url": item.get("originallink", item.get("link", "")),
+                "source_url": normalize_url(item.get("originallink") or item.get("link", "")),
                 "published_at": published_at,
                 "source": media_name,
                 "source_tier": 3,

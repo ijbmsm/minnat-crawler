@@ -12,7 +12,10 @@ import openai
 
 import anthropic
 
-from model_caps import supports_prefill
+from model_caps import (
+    FAST_MODEL, QUALITY_MODEL, is_refusal, json_output, no_thinking_kwargs,
+    supports_prefill, text_of,
+)
 from config import (
     OPENAI_API_KEY,
     ANTHROPIC_API_KEY,
@@ -176,6 +179,14 @@ def stage2_embedding_match(
 # 모델이 JSON 대신 서두를 먼저 쓰는 걸 막는다. assistant 턴을 이걸로 시작시킨다
 PREFILL = '{"match":'
 
+# structured outputs 스키마 — prefill 을 못 쓰는 모델에서 응답 형식을 강제한다
+MATCH_SCHEMA = {
+    "type": "object",
+    "properties": {"match": {"type": "integer"}},
+    "required": ["match"],
+    "additionalProperties": False,
+}
+
 
 def _parse_match(text: str) -> int | None:
     """prefill 로 시작한 응답에서 match 번호를 뽑는다. 못 읽으면 None."""
@@ -224,12 +235,11 @@ def stage3_llm_judgment(
         default=1,
     )
     use_sonnet = max_coverage >= EVENT_HIGH_IMPACT_COVERAGE
-    model = "claude-sonnet-5" if use_sonnet else "claude-haiku-4-5-20251001"
+    model = QUALITY_MODEL if use_sonnet else FAST_MODEL
 
-    # assistant 턴으로 응답 앞을 미리 채우면 서두 없이 JSON 만 나온다. 다만
-    # Sonnet 5 는 prefill 을 받지 않는다(400). 못 쓰는 모델에서는 서두가 붙을 수
-    # 있으므로 max_tokens 를 넉넉히 주고 _parse_match 의 정규식에 맡긴다.
-    # 여기를 안 갈라두면 고영향 사건(Sonnet 경로)이 전부 400 으로 실패한다.
+    # 2026-12: Haiku 5.5·Sonnet 5.5 모두 prefill 을 받지 않는다(400).
+    # 대신 structured outputs 로 {"match": 정수} 형태를 강제한다 — 서두가 붙어 잘리는
+    # 2026-09-19 실패가 원천적으로 막힌다. 모델이 바뀌어 prefill 이 되는 경우만 예전 경로.
     prefill = supports_prefill(model)
 
     messages: list[dict] = [{
@@ -242,25 +252,32 @@ def stage3_llm_judgment(
             f"카테고리: {issue.get('category', '?')}\n\n"
             f"기존 사건 목록:\n{events_text}\n\n"
             f"같은 사건이 있으면 Event 번호를, 없으면 0을 반환하세요."
-            + ("" if prefill else "\n\n설명 없이 JSON 만 출력하세요.")
         ),
     }]
+    extra: dict = {}
     if prefill:
         messages.append({"role": "assistant", "content": PREFILL})
+    else:
+        extra["output_config"] = json_output(MATCH_SCHEMA)
+        extra.update(no_thinking_kwargs(model))
 
     try:
         resp = anthropic_client.messages.create(
             model=model,
-            max_tokens=16 if prefill else 96,
+            max_tokens=16 if prefill else 64,
             system=(
                 "한국 정치 뉴스 이벤트 매칭기입니다. "
                 "새 기사가 기존 사건 중 하나와 같은 사건인지 판단하세요. "
                 "JSON으로 답하세요: {\"match\": 1} (Event 번호) 또는 {\"match\": 0} (모두 다른 사건)"
             ),
             messages=messages,
+            **extra,
         )
+        if is_refusal(resp):
+            print("  [stage3] 모델 거절 — 새 사건으로 둔다")
+            return None
 
-        text = (PREFILL if prefill else "") + (resp.content[0].text if resp.content else "")
+        text = (PREFILL if prefill else "") + text_of(resp)
         match_idx = _parse_match(text)
         if match_idx is None:
             print(f"  [stage3] 판정 형식 오류: {text[:60]!r}")

@@ -13,6 +13,13 @@
   임계 밑이면 cache_control 이 조용히 무시된다. Sonnet 5 는 1,797 토큰에서
   걸리는 것을 확인했다.
 
+- **2026-12 모델 교체**: 분류·매칭(대량, 짧은 판정)은 Haiku 5.5, 사람이 읽는 글
+  (사건 요약·사건 흐름 원고)과 고영향 매칭은 Sonnet 5.5. 둘 다 prefill 을 받지 않는다(400).
+  JSON 이 필요한 곳은 prefill 대신 structured outputs(output_config.format) 로 형식을 강제한다.
+  Haiku 5.5·Sonnet 5.5 는 기본으로 생각(thinking)을 켜서, 응답 content 맨 앞에 thinking
+  블록이 올 수 있다 — content[0].text 를 읽으면 깨진다. text_of() 로 읽는다.
+  temperature/top_p/top_k 를 기본값이 아닌 값으로 보내면 400 이다.
+
 새 모델을 추가하면 **여기서 먼저 확인한다.** 호출부에 흩어 놓으면 한 곳만
 고치고 나머지를 놓친다.
 """
@@ -27,3 +34,56 @@ _PREFILL_OK = {
 def supports_prefill(model: str) -> bool:
     """assistant 턴으로 응답 앞부분을 미리 채울 수 있는가."""
     return model in _PREFILL_OK
+
+
+# ── 2026-12 모델 표 ──────────────────────────────────────────────────────────
+FAST_MODEL = "claude-haiku-5-5"       # 분류·매칭 — 대량, 짧은 판정
+QUALITY_MODEL = "claude-sonnet-5-5"   # 사람이 읽는 글, 고영향 판정
+# Sonnet 5.5 안전 분류기가 드물게 거절(stop_reason == "refusal")한다. 그때 한 번 다시 부를 모델.
+QUALITY_FALLBACK_MODEL = "claude-sonnet-5"
+
+# 단가 ($/MTok 입력, 출력). Haiku 5.5 는 프롬프트 100K 토큰 이하 기준.
+PRICES: dict[str, tuple[float, float]] = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-sonnet-5": (2.00, 10.00),
+    "claude-haiku-4-5-20251001": (1.00, 5.00),
+}
+
+
+def text_of(message) -> str:
+    """응답에서 텍스트 블록만 이어 붙인다. thinking 블록이 앞에 와도 안전하다."""
+    parts = []
+    for block in getattr(message, "content", None) or []:
+        if getattr(block, "type", None) == "text":
+            parts.append(getattr(block, "text", "") or "")
+    return "".join(parts).strip()
+
+
+def thinking_off(model: str) -> dict | None:
+    """짧은 판정에서 생각을 끄는 설정. 모델마다 받는 값이 다르다.
+
+    - Haiku 5.5: {"type": "disabled"} (effort high 이하에서만)
+    - Sonnet 5.5: "disabled" 는 400 — {"type": "between_tools"} 가 끄는 방법
+    - 그 밖의 모델: 건드리지 않는다(None)
+    """
+    if model.startswith("claude-haiku-5"):
+        return {"type": "disabled"}
+    if model == "claude-sonnet-5-5":
+        return {"type": "between_tools"}
+    return None
+
+
+def no_thinking_kwargs(model: str) -> dict:
+    """messages.create(**...) 에 펼쳐 넣는다. 끌 방법이 없는 모델이면 아무것도 넣지 않는다."""
+    t = thinking_off(model)
+    return {"thinking": t} if t else {}
+
+
+def json_output(schema: dict) -> dict:
+    """structured outputs — 응답을 이 JSON 스키마로 강제한다 (output_config 에 넣는다)."""
+    return {"format": {"type": "json_schema", "schema": schema}}
+
+
+def is_refusal(message) -> bool:
+    return getattr(message, "stop_reason", None) == "refusal"
