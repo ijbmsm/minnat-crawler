@@ -152,6 +152,12 @@ class TestValidate:
         flow, problems = validate(raw, rs)
         assert not is_usable(flow, problems, 3)
 
+    def test_작은_사안은_두_줄도_받는다(self):
+        flow = {"beats": [{}, {}]}
+        assert is_usable(flow, [], 2)
+        assert not is_usable({"beats": [{}]}, [], 1)
+        assert not is_usable(flow, [], 3)
+
     def test_정부는_일반_주체로_받는다(self):
         assert who_grounded("정부", rows()[:1])
 
