@@ -208,8 +208,118 @@ def group_events(events: list[dict], person_names: set[str] | None = None) -> li
             out.append((label, members))
 
     out = _merge_overlapping(out, raw, people)
+    out = _regroup_personnel(out, events, people)
     out.sort(key=lambda kv: -len(kv[1]))
     return out
+
+
+# ── 인사 사안: 지명자 한 사람 = 사안 하나 ──────────────────────────────
+# 인물 이름을 고리에서 빼다 보니 한 후보자의 내정·청문·임명 기사가 "채택"·"순방" 같은
+# 곁다리 낱말로 남의 사안에 흩어졌다 (2026-12-14: 한준호 청문보고서 기사가 국감 증인
+# 사안에, 임명 재가 기사가 부동산 투기 사안에 붙어 같은 이야기가 세 벌이 됐다).
+# 인사 사건은 낱말이 아니라 **지명자**로 묶는다.
+_ACT = r"청문|임명|재가(?!동)|내정(?!간섭)|지명(?!수배|도)|낙마"
+PERSONNEL_ACT_RE = re.compile(_ACT)
+# 이름 바로 뒤(쉼표 전까지)에 이 말이 오면 그 사람이 인사 대상이다.
+# "장동혁, 한준호 장관 임명" — 장동혁 뒤는 쉼표라 대상이 아니다.
+_PERSONNEL_AFTER_NAME_RE = re.compile(
+    r"^[^,，\"“”'‘’]{0,20}?(?:후보자|내정자|장관|위원장|총리|" + _ACT + ")")
+# 정치인 명단에 없는 지명자 (외부 인사)
+_NOMINEE_FALLBACK_RE = re.compile(r"(?<![가-힣])([가-힣]{2,4}) (?:[가-힣·]{1,10} )?(?:후보자|내정자|후보(?= )|청문회)")
+# "이용철 법무장관 임명안 재가" — 이름 + 직함 + 인사 행위
+_NOMINEE_TITLED_RE = re.compile(
+    r"(?<![가-힣])([가-힣]{2,4}) [가-힣·]{0,8}(?:장관|청장|총리|대법관|실장|위원장|재판관)(?: 후보자?)? (?:임명|지명|내정)")
+_TITLE_END_RE = re.compile(r"(?:장관|청장|총리|실장|위원|의원|후보|대표|원장)$")
+_NOT_A_NAME = {"장관", "총리", "대통령", "위원장", "후보자", "행안부", "문체부", "법무부", "국방부",
+               "민주당", "국민의힘", "청와대", "대법관", "재판관", "여야", "야당", "여당"}
+# 지명자 본인이 말한 사건도 그 기간이면 같은 이야기다 ("청와대, 한준호 문자 상대는…")
+PERSONNEL_ACTOR_BEFORE_DAYS = 3
+PERSONNEL_ACTOR_AFTER_DAYS = 14
+# 같은 사람이 몇 해 뒤 다른 자리에 지명되면 다른 사안이다
+PERSONNEL_MAX_GAP_DAYS = 60
+
+
+def _split_personnel(evs: list[dict]) -> list[list[dict]]:
+    dated = sorted((m for m in evs if _when(m)), key=_when)
+    parts: list[list[dict]] = []
+    for m in dated:
+        if parts and (_when(m) - _when(parts[-1][-1])).days <= PERSONNEL_MAX_GAP_DAYS:
+            parts[-1].append(m)
+        else:
+            parts.append([m])
+    return parts
+
+
+def personnel_subject(summary: str, people: set[str]) -> str | None:
+    """인사 사건이면 그 대상(지명자) 이름. 아니면 None."""
+    if not summary or not PERSONNEL_ACT_RE.search(summary):
+        return None
+    hits = []
+    for name in people:
+        if len(name) < 2:
+            continue
+        start = 0
+        while (i := summary.find(name, start)) >= 0:
+            hits.append((i, name))
+            start = i + len(name)
+    for i, name in sorted(hits):
+        # "한준호 의원, 행안부 장관 내정" — 호칭 뒤 쉼표는 같은 사람 이야기다
+        rest = re.sub(r"^\s*(?:전\s*)?(?:의원|씨)\s*,", "", summary[i + len(name):])
+        if rest.lstrip().startswith("대통령"):
+            continue
+        if _PERSONNEL_AFTER_NAME_RE.search(rest):
+            return name
+    for m in [*_NOMINEE_FALLBACK_RE.finditer(summary), *_NOMINEE_TITLED_RE.finditer(summary)]:
+        name = m.group(1)
+        if name not in _NOT_A_NAME and not _TITLE_END_RE.search(name):
+            return name
+    return None
+
+
+def _regroup_personnel(groups: list[tuple[str, list[dict]]], events: list[dict],
+                       people: set[str]) -> list[tuple[str, list[dict]]]:
+    from datetime import timedelta
+    by_subject: dict[str, list[dict]] = defaultdict(list)
+    for e in events:
+        who = personnel_subject(e.get("summary") or "", people)
+        if who:
+            by_subject[who].append(e)
+    if not by_subject:
+        return groups
+
+    claimed: dict[str, str] = {}
+    personnel_groups: list[tuple[str, list[dict]]] = []
+    for who, evs in by_subject.items():
+        for part in _split_personnel(evs):
+            if len(part) < MIN_EVENTS:
+                continue
+            dates = [d for d in (_when(m) for m in part) if d]
+            members = list(part)
+            if dates:
+                lo = min(dates) - timedelta(days=PERSONNEL_ACTOR_BEFORE_DAYS)
+                hi = max(dates) + timedelta(days=PERSONNEL_ACTOR_AFTER_DAYS)
+                ids = {m["id"] for m in members}
+                for e in events:
+                    w = _when(e)
+                    if (e["id"] not in ids and e.get("actor_name") == who and w and lo <= w <= hi
+                            and personnel_subject(e.get("summary") or "", people) in (None, who)):
+                        members.append(e)
+                        ids.add(e["id"])
+            fresh = [m for m in members if m["id"] not in claimed]
+            if len(fresh) < MIN_EVENTS:
+                continue
+            for m in fresh:
+                claimed[m["id"]] = who
+            personnel_groups.append((who, fresh))
+    if not personnel_groups:
+        return groups
+
+    out: list[tuple[str, list[dict]]] = []
+    for label, members in groups:
+        rest = [m for m in members if m["id"] not in claimed]
+        if len(rest) >= MIN_EVENTS:
+            out.append((label, rest))
+    return out + personnel_groups
 
 
 # 이미 만들어진 사안끼리 합칠 때 필요한 공유 낱말 수 (인물 이름 포함)
