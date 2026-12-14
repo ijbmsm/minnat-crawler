@@ -19,6 +19,5 @@ jobs:
           cache: 'pip'
       - run: pip install -r requirements.txt
       - run: python -m pytest -q tests/test_easy_explain.py
-      - run: python easy_explain.py --glossary --seed --apply
       - run: python easy_explain.py --eval --slug story-144d73ab,lee-jaemyung-cptpp-yesan-sijeongyeonseol,gasangjasan-sodeuk-gwase-yuye,jogak-giso-teukgeomsah,chogwangyeok-teukgubeop,dmz-138a224d
-      - run: python easy_explain.py --articles --in-stories --limit 15
+      - run: python easy_explain.py --articles --in-stories --limit 25

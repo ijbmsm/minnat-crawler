@@ -100,6 +100,11 @@ NOT_NAMES = {
 }
 # 이름이 아니라 말끝이 직함 앞에 온 경우 ("보고서를 내지 않아도 대통령이")
 NOT_NAME_ENDINGS = ("아도", "어도", "해도", "라도", "고", "는", "을", "를", "의", "에", "며", "면", "요", "게", "다", "했", "할", "된", "인")
+# 이름일 수 있는 첫 글자 — "채택돼도 대통령이" 같은 말끝을 사람으로 잘못 잡지 않게, 성씨로 시작하는 3글자만 본다
+SURNAMES = set("김이박최정강조윤장임한오서신권황안송전홍유고문양손배백허남심노하곽성차주우구민류나진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예경봉")
+DOUBLE_SURNAMES = ("남궁", "황보", "제갈", "선우", "독고", "사공", "서문")
+# 쓴 글이 "자료"·"기사"를 가리키면 읽는 사람에게는 뜬금없다
+META_WORDS = ["자료에", "자료는", "자료로", "본문", "기사에 따르면", "기사에는", "기사가 됐", "기사가 나왔", "기사로 나왔", "보도에 따르면"]
 NUM_RE = re.compile(r"\d[\d,.]*")
 MD_RE = re.compile(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일")
 DAY_RE = re.compile(r"(?<![\d월])(\d{1,2})\s*일(?!\s*(?:만|간|째|동안|이내))")
@@ -204,10 +209,17 @@ def check_text(text: str, source: str, dates: list[date], field: str) -> list[st
         if n and n not in ok and n.rstrip("0") not in {x.rstrip("0") for x in ok}:
             problems.append(f"{field}: 자료에 없는 숫자 '{n}'")
     src = _squash(source)
-    for name, _role in ROLE_RE.findall(text):
-        if name in src or name in NOT_NAMES or name.endswith(NOT_NAME_ENDINGS):
+    for name, role in ROLE_RE.findall(text):
+        if name in NOT_NAMES or name.endswith(NOT_NAME_ENDINGS):
             continue
-        problems.append(f"{field}: 자료에 없는 사람 '{name}'")
+        if name in src:
+            # 아는 사람에게 자료에 없는 직함을 붙이면 사실이 바뀐다 ("강훈식 검찰총장")
+            if role not in src:
+                problems.append(f"{field}: 자료에 없는 직함 '{name} {role}'")
+            continue
+        looks_like_name = (len(name) == 3 and name[0] in SURNAMES) or (len(name) == 4 and name[:2] in DOUBLE_SURNAMES)
+        if looks_like_name:
+            problems.append(f"{field}: 자료에 없는 사람 '{name}'")
     t = _squash(text)
     for w in LOADED_WORDS + PARTY_SIDE_WORDS:
         if _squash(w) in t:
@@ -215,6 +227,9 @@ def check_text(text: str, source: str, dates: list[date], field: str) -> list[st
     for w in CLICHES:
         if _squash(w.replace("~", "")) in t:
             problems.append(f"{field}: 상투어 '{w}'")
+    for w in META_WORDS:
+        if _squash(w) in t:
+            problems.append(f"{field}: 자료·기사를 가리키는 말 '{w}' — 내용만 쓴다")
     return problems
 
 
@@ -253,6 +268,10 @@ STYLE_RULES = """## 말투
 - 상투어 금지: "주목돼요", "중요한 의미가 있어요", "쉽게 말해", "핵심은", "한편", "여러분", "~할 수 있습니다",
   "~라고 볼 수 있어요", "지켜볼 필요가 있어요". 첫머리에 "이 사안은", "이 기사는" 을 쓰지 않는다. 바로 내용으로.
 - 혐의는 혐의로 쓴다 ("~한 혐의를 받아요"). 확정되지 않은 일을 사실처럼 쓰지 않는다.
+  "추정", "의혹", "가능성", "~할 전망" 은 그 말을 살려 쓴다 ("지뢰 추정 폭발", "~할 것으로 정부는 분석했어요").
+- 효과·영향은 자료에 있는 쪽을 모두 쓴다. 이득과 피해, 찬성과 반대가 둘 다 자료에 있으면 하나만 고르지 않는다.
+- 직함은 자료에 적힌 그대로 쓴다. 자료에 없는 직함·소속을 붙이지 않는다.
+- "자료에", "기사에 따르면", "본문" 처럼 글의 출처를 가리키지 않는다. 내용만 쓴다.
 """
 
 
@@ -391,14 +410,17 @@ def write_story_easy(title: str, flow: dict | None, status: str | None, model: s
     names = flow_names(flow)
     feedback: list[str] = []
     problems: list[str] = []
-    for _ in (1, 2):
+    # 작은 모델로 두 번, 그래도 걸리면 큰 모델로 한 번 (2026-12-14 평가: 한준호 사안에서 작은 모델이 두 번 다 걸렸다)
+    from model_caps import QUALITY_MODEL
+    tries = [model, model] + ([QUALITY_MODEL] if model != QUALITY_MODEL else [])
+    for use in tries:
         prompt = source + ("\n\n## 지난 원고에서 고칠 점\n" + "\n".join(f"- {p}" for p in feedback[:10]) if feedback else "")
-        raw = call_json(model, STORY_SYSTEM, prompt, STORY_SCHEMA)
+        raw = call_json(use, STORY_SYSTEM, prompt, STORY_SCHEMA)
         if raw is None:
             return None, ["모델 호출 실패"]
         easy, problems = validate_story(raw, source, dates, names)
         if easy:
-            easy.update({"model": model, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            easy.update({"model": use, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                          "key": flow_key(title, flow, status), "v": VERSION})
             return easy, []
         feedback = problems
@@ -473,8 +495,9 @@ def validate_article(raw: dict | None, a: dict, source: str, dates: list[date]) 
 def write_article_easy(a: dict, model: str | None = None) -> tuple[dict | None, list[str]]:
     from model_caps import FAST_MODEL
     model = model or FAST_MODEL
-    if not (a.get("title") and (a.get("summary") or "").strip()):
-        return None, ["요약 없음"]
+    if not a.get("title") or len((a.get("summary") or "").strip()) < 60:
+        # 본문 없이 제목만 있는 기사는 풀어 쓸 내용이 없어 지어내게 된다 (평가 때 "악수" 기사)
+        return None, ["요약 없음·너무 짧음"]
     source, dates = article_source(a)
     feedback: list[str] = []
     problems: list[str] = []

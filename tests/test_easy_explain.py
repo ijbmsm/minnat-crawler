@@ -124,3 +124,30 @@ def test_sentence_stats():
 def test_allowed_numbers_include_dates():
     nums = ee.allowed_numbers("", [date(2026, 12, 10)])
     assert {"12", "10", "2026"} <= nums
+
+
+def test_role_not_in_source_is_rejected():
+    src, dates = _src()
+    easy, problems = ee.validate_story(_raw(one_line="한준호 검찰총장이 청문회를 치렀어요."), src, dates, set())
+    assert easy is None
+    assert any("직함" in p for p in problems)
+
+
+def test_word_endings_before_role_are_not_people():
+    src, dates = _src()
+    easy, problems = ee.validate_story(
+        _raw(next="보통은 보고서가 채택돼도 대통령이 임명 여부를 정해요.", next_kind="procedure"), src, dates, set())
+    assert easy is not None, problems
+
+
+def test_meta_words_rejected():
+    src, dates = _src()
+    easy, problems = ee.validate_story(_raw(why="자료에는 이유가 나오지 않았어요. 기사에 따르면 논란이 커졌어요."),
+                                       src, dates, set())
+    assert easy is None
+    assert any("가리키는 말" in p for p in problems)
+
+
+def test_short_article_skipped_without_model_call():
+    easy, problems = ee.write_article_easy({"title": "강훈식 사의 표현", "summary": "사진 설명."})
+    assert easy is None and problems
