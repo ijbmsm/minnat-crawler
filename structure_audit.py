@@ -687,6 +687,7 @@ def main() -> int:
     ap.add_argument("--stories-days", type=float, default=0,
                     help="이 기간 안에 바뀐 사안의 붙은 기사를 LLM 으로 본다 (0 = 안 봄)")
     ap.add_argument("--stories-new-only", action="store_true", help="그 기간에 새 기사가 붙은 사안만")
+    ap.add_argument("--stories-only", action="store_true", help="사안에 붙은 기사만 본다 (다른 점검은 건너뜀)")
     ap.add_argument("--eval")
     ap.add_argument("--judge-shown")
     ap.add_argument("--show-golden")
@@ -706,7 +707,7 @@ def main() -> int:
     from model_caps import QUALITY_MODEL
     client = get_client()
     backup: dict = {}
-    metrics = {
+    metrics = {} if args.stories_only else {
         "integrity": integrity(client, args.apply, backup),
         "links": links(client, args.apply, args.llm, args.link_days, backup),
         "bundles": bundles(client, args.bundles_llm),
