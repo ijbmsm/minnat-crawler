@@ -10,7 +10,7 @@ on:
       mode:
         description: "run: 저장 / dry-run: 출력만(설명 호출은 함) / probe: 출처 파싱 점검"
         type: choice
-        options: [run, dry-run, probe, preview, rewrite]
+        options: [run, dry-run, probe, preview, rewrite, dedupe]
         default: run
       slug:
         description: "preview 때 다시 써 볼 이슈 주소 끝(slug)"
@@ -50,4 +50,5 @@ jobs:
             probe) python radar.py probe ;;
             preview) python radar.py preview "${{ inputs.slug }}" ;;
             rewrite) python radar.py rewrite --apply ;;
+            dedupe) python radar.py dedupe --apply ;;
           esac
