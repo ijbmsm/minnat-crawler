@@ -57,7 +57,7 @@ jobs:
         if: ${{ inputs.mode == 'apply' }}
         run: python storyline_builder.py --apply
       - uses: actions/upload-artifact@v4
-        if: ${{ inputs.mode == 'apply' }}
+        if: ${{ always() && inputs.mode == 'apply' }}
         with:
           name: rollback-split
           path: rollback_split_*.json
