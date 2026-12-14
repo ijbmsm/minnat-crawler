@@ -29,7 +29,7 @@ jobs:
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       # 가지에 올린 시험은 저장하지 않는다
-      MODE: ${{ inputs.mode || (github.event_name == 'push' && 'eval') || 'run' }}
+      MODE: ${{ inputs.mode || (github.event_name == 'push' && 'dry-run') || 'run' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

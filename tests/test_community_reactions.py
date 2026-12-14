@@ -122,3 +122,31 @@ def test_build_leans_counts_only_ai_sources_and_excludes_non_political():
     assert len(leans) == 1
     l = leans[0]
     assert l["source"] == "ruliweb" and l["n"] == 32 and l["not_political"] == 40 and l["show"]
+
+
+def test_clean_screen():
+    raw = {"items": [{"i": 0, "s": 1, "political": True}, {"i": 1, "s": 9, "political": False},
+                     {"i": 2, "s": -1, "political": False}, {"i": 0, "s": 0, "political": True},
+                     {"i": 5, "s": 0, "political": True}, {"i": 3, "s": 0, "political": "y"}]}
+    out = cr.clean_screen(raw, 4, 2)
+    assert out == {0: (1, True), 1: (-1, False), 2: (-1, False)}
+    # 사안에 붙은 글은 정치 글로 본다
+    assert cr.clean_screen({"items": [{"i": 0, "s": 0, "political": False}]}, 1, 1) == {0: (0, True)}
+
+
+def test_pick_for_stance():
+    import random
+    rows = [{"id": i, "source": "ruliweb" if i % 2 else "bobaedream"} for i in range(20)]
+    screened = [(rows[0], 0, True), (rows[1], 1, True)] + [(r, -1, True) for r in rows[2:16]] \
+        + [(r, -1, False) for r in rows[16:]]
+    picked = cr.pick_for_stance(screened, 100, 3, random.Random(1))
+    assert picked[:2] == [rows[0], rows[1]]
+    assert len(picked) == 2 + 3 + 3
+    assert all(r["id"] < 16 for r in picked)
+    assert cr.pick_for_stance(screened, 1, 3, random.Random(1)) == [rows[0]]
+    assert cr.pick_for_stance(screened, -5, 3, random.Random(1)) == []
+
+
+def test_ppomppu_off():
+    assert "ppomppu" not in cr.SOURCE_ORDER
+    assert any("뽐뿌" in e["name"] for e in cr.EXCLUDED)
