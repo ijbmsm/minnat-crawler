@@ -126,3 +126,16 @@ def test_몇_해_뒤_다른_지명은_다른_사안이다():
     ]
     groups = [m for label, m in group_events(events, PEOPLE) if label == "한준호"]
     assert sorted(len(g) for g in groups) == [2, 2]
+
+
+def test_직함만_쓴_인사_사건도_그_지명자_사안에_붙는다():
+    events = [
+        _ev(1, "한준호 의원, 행안부 장관 내정", 23, "한준호", month=11),
+        _ev(2, "한준호 후보자 청문보고서 민주당 주도 채택", 14, "한준호"),
+        _ev(3, "李대통령, 순방 중 행안·문체장관 임명 재가", 14, "이재명"),
+        _ev(4, "이 대통령, 해외 순방 중 조작기소 특검법 재가", 14, "이재명"),
+        _ev(5, "이 대통령, 장관 3명 임명안 재가", 14, "이재명"),
+    ]
+    groups = dict(group_events(events, PEOPLE))
+    ids = {m["id"] for m in groups["한준호"]}
+    assert "p003" in ids and "p004" not in ids and "p005" not in ids

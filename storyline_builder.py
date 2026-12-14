@@ -218,13 +218,15 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
         if not prior and apply and _has_fp and articles:
             try:
                 shared, totals = _story_overlap(client, [a.get("id") for a in articles])
-                sid = pick_successor({a.get("id") for a in articles}, shared, totals, claimed)
+                sid = pick_successor({a.get("id") for a in articles}, shared, totals, claimed,
+                                     {r["id"] for r in all_rows if r.get("hidden")})
             except Exception as e:
                 print(f"  [storyline] 이어받을 사안 찾기 실패 ({label}): {str(e)[:80]}")
                 sid = None
             if sid and sid in by_id:
                 prior = by_id[sid]
-                print(f"  [storyline] [{label}] 새 묶음이 옛 사안을 이어받음 → {prior['slug']}")
+                print(f"  [storyline] [{label}] 새 묶음이 옛 사안을 이어받음 → {prior['slug']} "
+                      f"(겹침 {shared[sid]}/{totals.get(sid)}, 묶음 기사 {len(articles)})")
         if prior:
             claimed.add(prior["id"])
         if only is not None:
@@ -405,17 +407,22 @@ ADOPT_MIN_SHARE = 0.5
 
 
 def pick_successor(group_issue_ids: set, shared_by_story: dict, totals: dict,
-                   excluded: set) -> str | None:
+                   excluded: set, hidden: set | None = None) -> str | None:
     """이 묶음이 이어받을 옛 사안. 겹치는 기사가 가장 많은 것.
 
     겹친 기사가 묶음의 절반 이상이거나 옛 사안 기사의 절반 이상이어야 한다.
+    내려간 사안은 **묶음의 절반 이상**을 덮을 때만 이어받는다 — 여러 사안을 쓸어 담았던
+    잡동사니 사안이 작은 새 묶음을 집어삼키지 않게 (2026-12-14: 김지용 → "9~10월 정치 현안").
     """
+    hidden = hidden or set()
+    need_group = ADOPT_MIN_SHARE * max(1, len(group_issue_ids))
     best, best_n = None, 0
     for sid, n in shared_by_story.items():
-        if sid in excluded or n <= best_n:
+        if sid in excluded or n <= best_n or n < 2:
             continue
         total = totals.get(sid) or n
-        if n >= ADOPT_MIN_SHARE * max(1, len(group_issue_ids)) or n >= ADOPT_MIN_SHARE * total:
+        ok = n >= need_group if sid in hidden else (n >= need_group or n >= ADOPT_MIN_SHARE * total)
+        if ok:
             best, best_n = sid, n
     return best
 

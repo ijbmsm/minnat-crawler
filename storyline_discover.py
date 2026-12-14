@@ -276,6 +276,42 @@ def personnel_subject(summary: str, people: set[str]) -> str | None:
     return None
 
 
+_POST_RE = re.compile(r"(?:장관|청장|총리|위원장|처장)")
+_POST_STOP = {"순방", "대통령", "임명", "재가", "후보", "신임", "차기", "공석", "공백"}
+UNNAMED_ATTACH_DAYS = 2
+
+
+def _post_tokens(summary: str) -> set[str]:
+    """직함 앞의 부처 줄임말. "순방 중 행안·문체장관 임명 재가" → {행안, 문체}."""
+    out: set[str] = set()
+    for m in _POST_RE.finditer(summary):
+        window = summary[max(0, m.start() - 8):m.start()]
+        for t in re.findall(r"[가-힣]{2,}", window):
+            t = t[:-1] if t.endswith("부") and len(t) > 2 else t
+            if t not in _POST_STOP:
+                out.add(t)
+    return out
+
+
+def _attach_unnamed(personnel_groups: list, events: list[dict], claimed: dict, people: set[str]) -> None:
+    """이름 없이 직함만 쓴 인사 사건("행안·문체장관 임명 재가")을 그 무렵 같은 자리의 지명자 사안에 붙인다."""
+    for e in events:
+        summary = e.get("summary") or ""
+        if e["id"] in claimed or not PERSONNEL_ACT_RE.search(summary) or personnel_subject(summary, people):
+            continue
+        tokens, w = _post_tokens(summary), _when(e)
+        if not tokens or not w:
+            continue
+        best, best_n = None, 0
+        for who, members in personnel_groups:
+            near = [m for m in members if _when(m) and abs((_when(m) - w).days) <= UNNAMED_ATTACH_DAYS]
+            if near and any(t in (m.get("summary") or "") for m in members for t in tokens) and len(near) > best_n:
+                best, best_n = members, len(near)
+        if best is not None:
+            best.append(e)
+            claimed[e["id"]] = "?"
+
+
 def _regroup_personnel(groups: list[tuple[str, list[dict]]], events: list[dict],
                        people: set[str]) -> list[tuple[str, list[dict]]]:
     from datetime import timedelta
@@ -313,6 +349,7 @@ def _regroup_personnel(groups: list[tuple[str, list[dict]]], events: list[dict],
             personnel_groups.append((who, fresh))
     if not personnel_groups:
         return groups
+    _attach_unnamed(personnel_groups, events, claimed, people)
 
     out: list[tuple[str, list[dict]]] = []
     for label, members in groups:
