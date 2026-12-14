@@ -1,0 +1,48 @@
+name: 이슈 레이더
+
+# 여러 곳에서 동시에 늘어나는 이야기를 잡아 기사로 확인해 설명한다 (radar.py).
+# 크롤러 예약 보조(crawl-keeper.yml)가 30분마다 실행시킨다. 아래 cron 은 사슬이 끊겼을 때를 위한 것.
+on:
+  schedule:
+    - cron: '7 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run: 저장 / dry-run: 출력만(설명 호출은 함) / probe: 출처 파싱 점검"
+        type: choice
+        options: [run, dry-run, probe]
+        default: run
+  push:
+    branches: [claude/issue-radar]
+    paths: [radar.py, .github/workflows/radar.yml]
+
+concurrency:
+  group: radar
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+      NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+      MODE: ${{ inputs.mode || (github.event_name == 'push' && 'dry-run') || 'run' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_radar.py
+      - name: 실행
+        run: |
+          case "$MODE" in
+            run) python radar.py run --apply ;;
+            dry-run) python radar.py run ;;
+            probe) python radar.py probe ;;
+          esac
