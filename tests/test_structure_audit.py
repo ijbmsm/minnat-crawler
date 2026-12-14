@@ -95,8 +95,14 @@ def test_story_offtopic_plan_picks_and_guards_over_half():
     off = story_offtopic_plan(story, arts, judge)
     assert [a["id"] for a in off] == ["a1", "a3", "a5"]
 
-    # 거의 다 관계없다고 하면 믿지 않는다
+    # 거의 다 관계없다고 하면 남는 기사가 너무 적으니 내리지 않는다
     assert story_offtopic_plan(story, arts, lambda *_: [0, 1, 2, 3, 4]) == []
+    # 많이 섞였어도 두 번 다 같은 답이고 기사가 충분히 남으면 내린다
+    many = [{"id": f"m{i}", "title": f"t{i}"} for i in range(12)]
+    assert len(story_offtopic_plan(story, many, lambda *_: list(range(7)))) == 7
+    # 두 번째 답이 많이 다르면 건너뛴다
+    answers = iter([list(range(7)), [0, 8, 9, 10, 11, 1, 2]])
+    assert story_offtopic_plan(story, many, lambda *_: next(answers)) == []
     # 판정 실패면 아무것도 내리지 않는다
     assert story_offtopic_plan(story, arts, lambda *_: None) == []
 

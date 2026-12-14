@@ -468,10 +468,17 @@ def story_offtopic_plan(story: dict, articles: list[dict], judge_fn) -> list[dic
         picked = judge_fn(story.get("title") or "", story.get("blurb") or "", [a["title"] or "" for a in chunk])
         if picked is None:
             continue
-        # 거의 다 관계없다고 하면 판정이 사안을 잘못 읽은 것이다 — 내리지 않는다
+        # 절반 넘게 관계없다고 하면 사안이 정말 많이 섞였거나 판정이 사안을 잘못 읽은 것이다.
+        # 한 번 더 물어 두 번 다 고른 것만, 두 답이 거의 같고 기사가 3개 넘게 남을 때만 내린다.
         if len(picked) > max(3, len(chunk) // 2):
-            print(f"  [사안] {story.get('slug')}: {len(picked)}/{len(chunk)} 를 관계없다고 함 — 믿지 않고 건너뜀")
-            continue
+            again = judge_fn(story.get("title") or "", story.get("blurb") or "", [a["title"] or "" for a in chunk])
+            both = sorted(set(picked) & set(again or []))
+            if (again is None or len(both) < 0.8 * max(len(picked), len(again))
+                    or len(chunk) - len(both) <= 3):
+                print(f"  [사안] {story.get('slug')}: {len(picked)}/{len(chunk)} 를 관계없다고 함 — 두 번째 답과 달라 건너뜀")
+                continue
+            print(f"  [사안] {story.get('slug')}: 많이 섞임 — 두 번 다 고른 {len(both)}/{len(chunk)} 를 내림")
+            picked = both
         off += [chunk[j] for j in picked]
     return off
 
