@@ -61,20 +61,24 @@ def _arts(per_day: dict[str, int], outlets: int = 20):
 
 def test_measure_counts_window_and_active_days():
     arts = _arts({"2026-12-01": 50, "2026-12-12": 40, "2026-12-13": 30, "2026-12-14": 3})
-    ev = bs.measure(arts, date(2026, 12, 14), major={"매체1", "매체2"})
+    major = {f"매체{i}" for i in range(10)}
+    ev = bs.measure(arts, date(2026, 12, 14), major=major)
     assert ev["articles"] == 73          # 12-01 은 창 밖
-    assert ev["active_days"] == 2        # 14일은 3건뿐
+    assert ev["major_articles"] == 37
+    assert ev["active_days"] == 2        # 14일은 주요 매체 기사가 1건뿐
     assert ev["days"] == 3
-    assert ev["major_outlets"] == 2
+    assert ev["major_outlets"] == 10
     assert ev["first"] == "2026-12-12" and ev["peak_day"] == "2026-12-12"
 
 
 def test_is_big_rejects_one_day_spike():
-    spike = {"articles": 300, "outlets": 40, "major_outlets": 10, "active_days": 1}
+    spike = {"articles": 300, "major_articles": 80, "outlets": 40, "major_outlets": 12, "active_days": 1}
     assert not bs.is_big(spike)
     assert bs.is_big({**spike, "active_days": 2})
-    assert not bs.is_big({"articles": 59, "outlets": 40, "major_outlets": 10, "active_days": 5})
-    assert not bs.is_big({"articles": 200, "outlets": 14, "major_outlets": 10, "active_days": 5})
+    assert not bs.is_big({**spike, "active_days": 3, "articles": 59})
+    assert not bs.is_big({**spike, "active_days": 3, "outlets": 14})
+    # 지역지 보도자료가 대부분인 홍보 기사
+    assert not bs.is_big({**spike, "active_days": 7, "major_articles": 12})
 
 
 def test_clean_judgement():

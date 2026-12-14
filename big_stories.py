@@ -60,8 +60,9 @@ CANDIDATE_MIN_OUTLETS = 4       # 피드 12곳 가운데
 WINDOW_DAYS = 7
 BIG_MIN_ARTICLES = 60
 BIG_MIN_OUTLETS = 15
-BIG_MIN_MAJOR = 6
-BIG_DAY_MIN = 5
+BIG_MIN_MAJOR = 10              # 주요 매체 곳 수
+BIG_MIN_MAJOR_ARTICLES = 30     # 주요 매체 기사 수
+BIG_DAY_MIN = 3                 # 주요 매체 기사가 이만큼 나온 날을 '보도된 날' 로 센다
 BIG_MIN_DAYS = 2
 CLOSE_AFTER_DAYS = 5            # 새 기사가 이만큼 없으면 '지난 일'
 REMEASURE_HOURS = 5             # 작다고 본 후보를 다시 재는 간격
@@ -224,31 +225,39 @@ def relevant(article: dict, anchors: list[str]) -> bool:
 
 def measure(articles: list[dict], window_end: date, window_days: int = WINDOW_DAYS,
             major: set[str] | None = None) -> dict:
-    """보도량을 잰다. articles 는 이미 관련 기사만."""
+    """보도량을 잰다. articles 는 이미 관련 기사만.
+
+    전국 단위 관심을 보려고 '주요 매체'(config.MEDIA_DOMAINS 에 이름이 있는 언론) 기사를 따로 센다.
+    지역지·보도자료 전재가 많은 정책 홍보 기사는 전체 건수만 크고 주요 매체 건수는 작다.
+    """
     start = window_end - timedelta(days=window_days - 1)
     inside = []
     for a in articles:
         d = kst_day(a.get("published_at"))
         if d and start <= d <= window_end:
             inside.append((d, a))
-    by_day = Counter(d for d, _ in inside)
-    outlets = {a.get("outlet") or "" for _, a in inside} - {""}
     major = major or set()
+    by_day = Counter(d for d, _ in inside)
+    major_by_day = Counter(d for d, a in inside if a.get("outlet") in major)
+    outlets = {a.get("outlet") or "" for _, a in inside} - {""}
     return {
         "articles": len(inside),
         "outlets": len(outlets),
+        "major_articles": sum(major_by_day.values()),
         "major_outlets": len(outlets & major),
-        "active_days": sum(1 for n in by_day.values() if n >= BIG_DAY_MIN),
+        "active_days": sum(1 for n in major_by_day.values() if n >= BIG_DAY_MIN),
         "days": len(by_day),
         "first": min(by_day).isoformat() if by_day else "",
         "last": max(by_day).isoformat() if by_day else "",
         "peak_day": max(by_day.items(), key=lambda kv: kv[1])[0].isoformat() if by_day else "",
+        "per_day": {d.isoformat(): n for d, n in sorted(by_day.items())},
         "window_days": window_days,
     }
 
 
 def is_big(ev: dict) -> bool:
     return (ev.get("articles", 0) >= BIG_MIN_ARTICLES
+            and ev.get("major_articles", 0) >= BIG_MIN_MAJOR_ARTICLES
             and ev.get("outlets", 0) >= BIG_MIN_OUTLETS
             and ev.get("major_outlets", 0) >= BIG_MIN_MAJOR
             and ev.get("active_days", 0) >= BIG_MIN_DAYS)
@@ -266,7 +275,8 @@ JUDGE_SYSTEM = """너는 한국 뉴스 데스크다. 여러 언론사 제목 묶
 - same_event: 대부분의 제목이 같은 일(같은 사건·발표·논란)을 다루면 true. 주제만 비슷하고 서로 다른 일이면 false.
 - members: 그 일을 다룬 제목 번호만.
 - section: 그 일이 신문의 어느 면 기사인지 하나.
-  정치 = 국내 정치(국회·정당·선거·대통령실 정쟁·정치인 의혹). 정부 정책이라도 경제·사회 문제가 중심이면 그 면으로.
+  정치 = 국내 정치(국회·정당·선거·대통령실·장관 인사·정치인 의혹·특검·탄핵, 사법부와 정치권의 갈등).
+  정부 정책 발표라도 경제·사회 문제가 중심이면 그 면으로. 지자체·기관의 홍보성 실적 발표는 생활·문화나 사회로.
   연예 = 연예인 개인사·방송가 소식. 국제 = 외국·국제 정세(전쟁·외교·해외 사건).
 - title: 처음 보는 사람이 무슨 일인지 알 수 있는 중립적인 제목. 25자 안팎. 평가어·자극적 표현·따옴표 인용 없이 사실만.
 - query: 네이버 뉴스에서 이 일만 찾을 검색어. 2~4 낱말.
@@ -645,7 +655,8 @@ def run(apply: bool, limit: int, today: date | None = None) -> int:
         big = is_big(ev)
         report.append((jd["title"], jd["section"], ev, big))
         print(f"  {'★' if big else '·'} [{jd['section']}] {jd['title']} — 검색 '{jd['query']}' 필수 {jd['anchors']}: "
-              f"기사 {ev['articles']} · 매체 {ev['outlets']}(주요 {ev['major_outlets']}) · 5건 넘은 날 {ev['active_days']} ({ev['first']}~{ev['last']})")
+              f"기사 {ev['articles']}(주요 {ev['major_articles']}) · 매체 {ev['outlets']}(주요 {ev['major_outlets']}) · "
+              f"보도된 날 {ev['active_days']} ({ev['first']}~{ev['last']})")
         first = ev["first"] or today.isoformat()
         row = {"slug": story_slug(jd["section"], jd["anchors"], first), "title": jd["title"],
                "category": jd["section"], "query": jd["query"], "anchors": jd["anchors"], "evidence": ev,
@@ -677,7 +688,7 @@ def run(apply: bool, limit: int, today: date | None = None) -> int:
         big = is_big(ev) or (not s.get("hidden") and ev["articles"] > 0)  # 한 번 오른 이야기는 내리지 않는다
         last_seen = ev["last"] or s.get("last_seen_at")
         closed = bool(last_seen) and (today - date.fromisoformat(str(last_seen)[:10])).days >= CLOSE_AFTER_DAYS
-        print(f"  ↻ {s['title']}: 기사 {ev['articles']} · 매체 {ev['outlets']} · 5건 넘은 날 {ev['active_days']}"
+        print(f"  ↻ {s['title']}: 기사 {ev['articles']}(주요 {ev['major_articles']}) · 매체 {ev['outlets']} · 보도된 날 {ev['active_days']}"
               f"{' → 큰 이슈' if big and s.get('hidden') else ''}{' → 지난 일' if closed else ''}")
         upd = {"measured_at": now.isoformat(), "last_seen_at": last_seen}
         if ev["articles"]:
@@ -718,9 +729,13 @@ def calibrate(n_judge: int) -> int:
     rows = []
     for f in FEEDS:
         try:
-            rows += fetch_feed(f)
+            got = fetch_feed(f)
         except Exception as e:
+            got = []
             print(f"{f['name']} 실패: {e}")
+        span = sorted(r["published_at"] for r in got)
+        print(f"  [feed] {f['name']}: {len(got)}건 {span[0][:16] if span else ''} ~ {span[-1][:16] if span else ''}")
+        rows += got
     since = datetime.now(timezone.utc) - timedelta(hours=CLUSTER_HOURS)
     rows = [r for r in rows if (_parse_dt(r["published_at"]) or since) >= since]
     print(f"제목 {len(rows)}건 (최근 {CLUSTER_HOURS}시간)")
@@ -745,6 +760,12 @@ def calibrate(n_judge: int) -> int:
         _, ev = collect(jd["query"], jd["anchors"], today, g)
         print(f"  {'★' if is_big(ev) else '·'} [{jd['section']}] {jd['title']} — '{jd['query']}' {jd['anchors']}: "
               f"{json.dumps(ev, ensure_ascii=False)}")
+    # 기준선: 누가 봐도 큰 일 / 작은 일 몇 개를 같은 자로 잰다 (환경변수 CAL_QUERIES="검색어|낱말,낱말;...")
+    import os
+    for spec in filter(None, os.environ.get("CAL_QUERIES", "").split(";")):
+        q, _, anc = spec.partition("|")
+        _, ev = collect(q.strip(), [a.strip() for a in anc.split(",") if a.strip()], today)
+        print(f"  {'★' if is_big(ev) else '·'} [기준선] {q} {anc}: {json.dumps(ev, ensure_ascii=False)}")
     return 0
 
 
