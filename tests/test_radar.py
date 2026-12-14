@@ -134,3 +134,11 @@ def test_publish_gate_and_status():
 def test_slug_stable():
     a = rd.issue_slug("사회", ["이상민", "징역"], NOW)
     assert a == rd.issue_slug("사회", ["징역", "이상민"], NOW) and a.startswith("society-20261214-")
+
+
+def test_headline_replaced_when_not_supported():
+    ex = {"headline": "A가 위반", "summary": "요약", "what": [{"text": "a", "cites": [1]}], "why": [], "next": []}
+    out = rd.apply_title_verdicts(dict(ex), {1: "partial", 2: "yes"}, 1, "B 임용 위반 판단")
+    assert out["headline"] == "B 임용 위반 판단" and out["summary"] == "요약"
+    out = rd.apply_title_verdicts(dict(ex), {1: "yes", 2: "no"}, 1, "x")
+    assert out["headline"] == "A가 위반" and out["summary"] == ""

@@ -588,14 +588,35 @@ def apply_verdicts(ex: dict, verdicts: dict[int, str]) -> tuple[dict, int, int]:
     return ex, kept, dropped
 
 
+def _n_sentences(ex: dict) -> int:
+    return sum(len(ex[k]) for k in ("what", "why", "next"))
+
+
 def sentences_for_check(ex: dict, rows: list[dict]) -> str:
+    """문장마다 근거를 붙인다. 제목·한 줄 요약도 '무슨 일' 근거와 맞춰 본다 (공유 카드에 그대로 나간다)."""
     lines, sid = [], 0
+
+    def src(cites):
+        return " / ".join(f"[{c}] {rows[c - 1]['title']} — {(rows[c - 1].get('summary') or '')[:200]}" for c in cites)
+
     for key in ("what", "why", "next"):
         for s in ex[key]:
-            src = " / ".join(f"[{c}] {rows[c - 1]['title']} — {(rows[c - 1].get('summary') or '')[:200]}" for c in s["cites"])
-            lines.append(f"문장 {sid}: {s['text']}\n  근거: {src}")
+            lines.append(f"문장 {sid}: {s['text']}\n  근거: {src(s['cites'])}")
             sid += 1
+    base = sorted({c for s in ex["what"] for c in s["cites"]})[:8]
+    lines.append(f"문장 {sid}: {ex['headline']}\n  근거: {src(base)}")
+    if ex.get("summary"):
+        lines.append(f"문장 {sid + 1}: {ex['summary']}\n  근거: {src(base)}")
     return "\n".join(lines)
+
+
+def apply_title_verdicts(ex: dict, verdicts: dict[int, str], n: int, fallback: str) -> dict:
+    """제목이나 요약이 근거와 다르면(누가 무엇을 했는지 바뀌는 식) 판정 제목·첫 문장으로 바꾼다."""
+    if verdicts.get(n, "yes") != "yes":
+        ex["headline"] = fallback
+    if ex.get("summary") and verdicts.get(n + 1, "yes") != "yes":
+        ex["summary"] = ""
+    return ex
 
 
 # ── 모델 호출 ────────────────────────────────────────────────────────────────
@@ -662,7 +683,11 @@ def explain(title: str, articles: list[dict]) -> tuple[dict | None, list[dict], 
     if not check:
         info["problems"].append("확인 호출 실패 — 싣지 않음")
         return None, rows, info
+    n = _n_sentences(ex)
+    ex = apply_title_verdicts(ex, verdicts, n, title)
     ex, kept, dropped = apply_verdicts(ex, verdicts)
+    if not ex["summary"] and ex["what"]:
+        ex["summary"] = ex["what"][0]["text"][:120]
     ex["checked"] = {"kept": kept, "dropped": dropped}
     ex["model"] = QUALITY_MODEL
     ex["version"] = VERSION
