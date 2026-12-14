@@ -440,18 +440,24 @@ def judge_story(title: str, blurb: str, titles: list[str]) -> list[int] | None:
     from model_caps import QUALITY_MODEL, json_output, text_of
     import relation_judge
     body = "\n".join(f"{i}. {t}" for i, t in enumerate(titles))
-    try:
-        resp = relation_judge._anthropic().messages.create(
-            model=QUALITY_MODEL, max_tokens=800, system=STORY_SYSTEM,
-            messages=[{"role": "user", "content": f"사안 제목: {title}\n사안 요약: {blurb}\n\n붙은 기사 제목:\n{body}"}],
-            output_config=json_output(STORY_SCHEMA),
-        )
-        raw = text_of(resp)
-        out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1]).get("off_topic") or []
-        return [i for i in out if isinstance(i, int) and 0 <= i < len(titles)]
-    except Exception as e:
-        print(f"  [사안] 판정 실패: {e}")
-        return None
+    err = None
+    for _ in range(2):   # 생각이 길어 글이 비는 일이 있어 한 번 더 묻는다
+        try:
+            resp = relation_judge._anthropic().messages.create(
+                model=QUALITY_MODEL, max_tokens=6000, system=STORY_SYSTEM,
+                messages=[{"role": "user", "content": f"사안 제목: {title}\n사안 요약: {blurb}\n\n붙은 기사 제목:\n{body}"}],
+                output_config=json_output(STORY_SCHEMA),
+            )
+            raw = text_of(resp)
+            if "{" not in raw:
+                err = f"빈 응답 (stop={getattr(resp, 'stop_reason', None)})"
+                continue
+            out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1]).get("off_topic") or []
+            return [i for i in out if isinstance(i, int) and 0 <= i < len(titles)]
+        except Exception as e:
+            err = e
+    print(f"  [사안] 판정 실패 ({title[:20]}): {err}")
+    return None
 
 
 def story_offtopic_plan(story: dict, articles: list[dict], judge_fn) -> list[dict]:
@@ -492,6 +498,8 @@ def story_articles(client, apply: bool, days: float, backup: dict, judge_fn=None
         if not off:
             continue
         m["off_topic"] += len(off)
+        print(f"  [사안] {st.get('slug')} ({st['title'][:24]}): {len(off)}/{len(arts)} 관계없음 — "
+              + " / ".join(a["title"][:28] for a in off[:6]))
         m["examples"] += [{"story": st["title"][:30], "article": a["title"][:40]} for a in off[:3]]
         hidden += [{"storyline_id": st["id"], "issue_id": a["id"], "title": a["title"]} for a in off]
     m["examples"] = m["examples"][:20]
