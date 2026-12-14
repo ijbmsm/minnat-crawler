@@ -452,7 +452,9 @@ def is_usable(flow: dict, problems: list[str], proposed: int) -> bool:
     if fatal:
         return False
     kept = len(flow["beats"])
-    return kept >= 3 and kept >= proposed * 0.6
+    # 기사 서너 건짜리 작은 사안은 두 줄이 맞는 답일 수 있다 (2026-12-14 일괄 생성에서 2/2줄 원고 3개가 버려졌다).
+    # 한 줄은 흐름이 아니다.
+    return kept >= 2 and kept >= min(3, proposed) and kept >= proposed * 0.6
 
 
 # ── 모델 호출 ────────────────────────────────────────────────────────────────
