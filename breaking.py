@@ -101,7 +101,7 @@ def analyzed_urls(urls: list[str]) -> set[str]:
     return out
 
 
-def run(apply: bool) -> int:
+def run(apply: bool, since_minutes: int = 90) -> int:
     started = datetime.now(timezone.utc)
     # main 은 분석기 클라이언트를 만든다 — 드라이런에도 필요한 함수만 쓴다
     from main import _process_batch, drop_seen, load_politicians_map
@@ -117,16 +117,17 @@ def run(apply: bool) -> int:
     print(f"[breaking] 모음 {len(collected)}건 → 확정 소식 신규 {len(picked)}건")
     for a in picked:
         print(f"  - [{a.get('source')}] {a.get('title', '')[:70]}")
-    if not apply or not picked:
+    if not apply:
         return 0
 
     stats: dict[str, int] = {}
-    active_events = get_active_events()
-    # 교차검증(같은 소식을 다른 매체도 냈나)은 모은 기사 전부와 비교한다
-    fresh = drop_seen(picked, set(seen_urls), stats)
-    _process_batch(fresh, 3, politicians_map, positions, active_events, collected, stats,
-                   limit=MAX_ARTICLES)
-    print(f"[breaking] 결과 {stats}")
+    if picked:
+        active_events = get_active_events()
+        # 교차검증(같은 소식을 다른 매체도 냈나)은 모은 기사 전부와 비교한다
+        fresh = drop_seen(picked, set(seen_urls), stats)
+        _process_batch(fresh, 3, politicians_map, positions, active_events, collected, stats,
+                       limit=MAX_ARTICLES)
+        print(f"[breaking] 결과 {stats}")
 
     # 인사 기록이 먼저다 — 가볍고, 사안 재작성이 길어져 시간이 다 돼도 남는다
     try:
@@ -134,15 +135,18 @@ def run(apply: bool) -> int:
         record_recent(apply=True)
     except Exception as e:
         print(f"  [warn] 인사 기록 실패: {e}")
-    if stats.get("inserted"):
-        from storyline_builder import build as build_storylines
-        try:
-            # 이번에 들어온 기사가 붙은 사안만, 최대 3편
-            build_storylines(apply=True, refresh_cap=3, fresh_since=started - timedelta(minutes=5))
-        except Exception as e:
-            print(f"  [warn] 사안 재구성 실패: {e}")
+    # 새로 넣은 게 없어도 돈다 — 앞 눈금에서 넣고 못 다시 쓴 사안을 챙긴다 (LLM 은 그때만)
+    from storyline_builder import build as build_storylines
+    try:
+        # 최근 기사가 붙은 사안만, 최대 3편. 창을 눈금(30분)보다 넉넉히 잡아
+        # 전체 수집 중이라 건너뛴 눈금에 들어온 기사도 다음 눈금에서 챙긴다.
+        # 이미 그 뒤에 다시 쓴 사안은 refresh_reason 이 걸러 두 번 쓰지 않는다.
+        build_storylines(apply=True, refresh_cap=3, fresh_since=started - timedelta(minutes=since_minutes))
+    except Exception as e:
+        print(f"  [warn] 사안 재구성 실패: {e}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(run(apply="--apply" in sys.argv))
+    _since = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--since-minutes=")), 90)
+    sys.exit(run(apply="--apply" in sys.argv, since_minutes=_since))
