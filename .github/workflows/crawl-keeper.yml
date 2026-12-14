@@ -1,0 +1,58 @@
+name: 크롤러 예약 보조
+
+# 2026-12-13 워크플로를 다시 켠 뒤로 crawl.yml 의 cron 이 한 번도 실행을 만들지 않았다.
+# 파일을 바꿔 다시 등록해도(#33) 12:17 슬롯이 그대로 빠졌다. GitHub 예약은
+# 늦어지거나 빠질 수 있다고 문서에도 적혀 있어서, 예약에만 기대지 않는다.
+#
+# 이 워크플로는 스스로를 이어 붙인다:
+#   1) 다음 슬롯(UTC 3시간마다 17분)까지 기다린다
+#   2) 최근 40분 안에 크롤러가 시작된 적이 없으면 crawl.yml 을 실행시킨다
+#   3) 자기 자신을 다시 실행시키고 끝난다
+# GITHUB_TOKEN 으로 보낸 workflow_dispatch 는 새 실행을 만든다(문서화된 예외).
+# 공개 저장소라 기다리는 시간은 비용이 없다. 사슬이 끊기면 아래 cron 이나
+# 수동 실행 한 번으로 다시 이어진다.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '47 */6 * * *'
+
+concurrency:
+  group: crawl-keeper
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: 다음 슬롯까지 기다리기
+        run: |
+          now=$(date -u +%s)
+          h=$(date -u +%-H); m=$(date -u +%-M)
+          # 다음 (3의 배수 시, 17분)
+          base=$(date -u -d "$(date -u +%Y-%m-%d) 00:17" +%s)
+          slot=$base
+          while [ "$slot" -le "$now" ]; do slot=$((slot + 10800)); done
+          wait=$((slot - now))
+          echo "다음 슬롯 $(date -u -d @$slot +%FT%TZ), ${wait}초 대기"
+          sleep "$wait"
+      - name: 최근 실행이 없으면 크롤러 실행
+        run: |
+          since=$(date -u -d '40 minutes ago' +%FT%TZ)
+          recent=$(gh api "repos/$REPO/actions/workflows/crawl.yml/runs?per_page=5" \
+            --jq "[.workflow_runs[] | select(.created_at >= \"$since\")] | length")
+          echo "최근 40분 안의 크롤러 실행: $recent"
+          if [ "$recent" = "0" ]; then
+            gh api -X POST "repos/$REPO/actions/workflows/crawl.yml/dispatches" -f ref=main
+            echo "크롤러 실행시킴"
+          fi
+      - name: 다음 대기 이어 붙이기
+        if: always()
+        run: gh api -X POST "repos/$REPO/actions/workflows/crawl-keeper.yml/dispatches" -f ref=main
