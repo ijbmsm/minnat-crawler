@@ -152,8 +152,11 @@ def _tables_ready(client) -> bool:
 
 
 def build(apply: bool, rewrite: bool = False, relink: bool = False,
-          refresh_cap: int = REFRESH_CAP, fresh_since: datetime | None = None) -> int:
-    """fresh_since 를 주면 그 뒤에 들어온 기사가 있는 사안만 다시 쓴다 (빠른 수집용)."""
+          refresh_cap: int = REFRESH_CAP, fresh_since: datetime | None = None,
+          only: set[str] | None = None) -> int:
+    """fresh_since 를 주면 그 뒤에 들어온 기사가 있는 사안만 다시 쓴다 (빠른 수집용).
+    only 를 주면 그 slug 의 사안만 지금 다시 쓴다 (큰 소식이 들어왔는데 수집을 기다릴 수 없을 때).
+    """
     client = get_client()
     if apply and not _tables_ready(client):
         return 0
@@ -208,6 +211,9 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
         # 못 찾으면 새로 만들어 버리고, 그게 중복의 원인이었다.
         legacy = existing.get(group_key(label)) or existing.get(f"slug:{make_slug(label, label)}")
         prior = existing.get(gkey) or legacy
+        if only is not None:
+            if not prior or prior.get("slug") not in only:
+                continue
         fp = _fingerprint(members)
         if prior:
             # 원고 실패·저장 실패여도 옛 원고를 남긴다. 아무것도 없는 것보다 낫다
@@ -227,7 +233,7 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
         # 예전에는 이 비교가 아예 없어서 3시간마다 사안 전부를 다시 썼다
         # (실측: 사안 후보 25개 × 하루 8회 = 200회). 비용도 비용이지만 제목과
         # 요약이 매번 바뀌어 같은 사안이 읽을 때마다 다른 글이었다.
-        if prior and _has_fp and prior.get("fingerprint") == fp and not rewrite:
+        if prior and _has_fp and prior.get("fingerprint") == fp and not rewrite and only is None:
             if prior.get("hidden"):
                 # 묶음이 돌아왔다 — 고아로 내렸던 사안을 다시 올린다
                 client.table("storylines").update({"hidden": False}).eq("id", prior["id"]).execute()
@@ -328,7 +334,7 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
         print(f"  [ok] {slug:28s} {draft['title'][:36]}")
 
     hidden_n = 0
-    if apply and _has_fp and groups:
+    if apply and _has_fp and groups and only is None:  # 한 사안만 쓸 때는 나머지를 고아로 보면 안 된다
         hidden_n = _hide_orphans(client, all_rows, kept_ids, len(groups))
 
     verb = "만들 예정" if not apply else "생성"
@@ -603,5 +609,7 @@ def _relink_articles(client, story_id: str, chapters: list[dict]) -> bool:
 
 
 if __name__ == "__main__":
+    _only = next(({x.strip() for x in a.split("=", 1)[1].split(",") if x.strip()}
+                  for a in sys.argv if a.startswith("--only=")), None)
     sys.exit(build(apply="--apply" in sys.argv, rewrite="--rewrite" in sys.argv,
-                   relink="--relink" in sys.argv))
+                   relink="--relink" in sys.argv, only=_only))
