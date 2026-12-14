@@ -413,6 +413,104 @@ def stories(client) -> dict:
     return m
 
 
+# ── 사안 페이지에 붙은 엉뚱한 기사 ──────────────────────────────────────
+#
+# 사안은 사건 묶음을 통째로 끌어온다. 묶음 하나가 섞이면(2026-12-14: 'G20 순방 출국' 묶음에 한준호 청문회
+# 기사가 들어감) 그 묶음의 다른 기사(순방 일정·지지율 조사·CNBC 인터뷰)가 한준호 장관 사안 페이지에 붙는다.
+# 그래서 사안마다 붙은 기사 제목을 사안 제목·요약과 대어 보고, 관계없는 기사는 페이지에서 내린다
+# (storyline_articles.hidden, hidden_reason='off_topic'). 판정은 storyline_offtopic 에 남겨 사안을 다시 쓰거나
+# 기사를 다시 붙일 때(storyline_builder) 그 기사를 빼고 쓴다.
+
+STORY_SYSTEM = """한국 정치 기사 기록 서비스의 편집자다. '사안'(여러 날에 걸쳐 이어진 하나의 이야기)의 제목·요약과,
+그 사안 페이지에 붙은 기사 제목 목록을 받는다. 이 사안과 **관계없는** 기사의 번호만 고른다.
+- 사안의 한 단계(예: 지명 → 의혹 → 청문회 → 보고서 채택 → 임명)이거나 그 단계에 대한 반응·평가면 관계있다.
+- 같은 인물이 나오거나 같은 날이라도 다른 일이면 관계없다
+  (예: 장관 임명을 다룬 사안에 대통령의 순방 일정·동포간담회·지지율 조사·외신 인터뷰, 다른 정치인의 다른 발언).
+- 제목이 이 사안의 일을 직접 다루면 다른 일을 함께 언급해도 관계있다 ("지지율 최저 속 장관 임명" 은 관계있다).
+- 확실하지 않으면 고르지 않는다."""
+
+STORY_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["off_topic"],
+    "properties": {"off_topic": {"type": "array", "items": {"type": "integer"}}},
+}
+STORY_TITLES = 180   # 한 번에 보는 제목 수
+
+
+def judge_story(title: str, blurb: str, titles: list[str]) -> list[int] | None:
+    from model_caps import QUALITY_MODEL, json_output, text_of
+    import relation_judge
+    body = "\n".join(f"{i}. {t}" for i, t in enumerate(titles))
+    try:
+        resp = relation_judge._anthropic().messages.create(
+            model=QUALITY_MODEL, max_tokens=800, system=STORY_SYSTEM,
+            messages=[{"role": "user", "content": f"사안 제목: {title}\n사안 요약: {blurb}\n\n붙은 기사 제목:\n{body}"}],
+            output_config=json_output(STORY_SCHEMA),
+        )
+        raw = text_of(resp)
+        out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1]).get("off_topic") or []
+        return [i for i in out if isinstance(i, int) and 0 <= i < len(titles)]
+    except Exception as e:
+        print(f"  [사안] 판정 실패: {e}")
+        return None
+
+
+def story_offtopic_plan(story: dict, articles: list[dict], judge_fn) -> list[dict]:
+    """사안 하나에서 내릴 기사. articles 는 지금 보이는 것만."""
+    off = []
+    for i in range(0, len(articles), STORY_TITLES):
+        chunk = articles[i:i + STORY_TITLES]
+        picked = judge_fn(story.get("title") or "", story.get("blurb") or "", [a["title"] or "" for a in chunk])
+        if picked is None:
+            continue
+        # 거의 다 관계없다고 하면 판정이 사안을 잘못 읽은 것이다 — 내리지 않는다
+        if len(picked) > max(3, len(chunk) // 2):
+            print(f"  [사안] {story.get('slug')}: {len(picked)}/{len(chunk)} 를 관계없다고 함 — 믿지 않고 건너뜀")
+            continue
+        off += [chunk[j] for j in picked]
+    return off
+
+
+def story_articles(client, apply: bool, days: float, backup: dict, judge_fn=None, new_only: bool = False) -> dict:
+    """new_only: 이 기간에 새 기사가 붙은 사안만 본다 (크롤 직후 — 원고만 다시 쓴 사안은 하루 점검이 본다)."""
+    judge_fn = judge_fn or judge_story
+    since = (NOW - timedelta(days=days)).isoformat()
+    rows = fetch_all(lambda: client.table("storylines").select("id, slug, title, blurb")
+                     .eq("hidden", False).gte("updated_at", since).order("id"), page=200)
+    m = {"stories": len(rows), "articles": 0, "off_topic": 0, "examples": []}
+    hidden = []
+    for st in rows:
+        links = fetch_all(lambda: client.table("storyline_articles").select("issue_id, issues(title, created_at)")
+                          .eq("storyline_id", st["id"]).eq("hidden", False).order("issue_id"))
+        arts = [{"id": r["issue_id"], "title": (r.get("issues") or {}).get("title") or "",
+                 "created_at": (r.get("issues") or {}).get("created_at") or ""} for r in links]
+        if len(arts) < 4:
+            continue
+        if new_only and not any(a["created_at"] >= since for a in arts):
+            continue
+        m["articles"] += len(arts)
+        off = story_offtopic_plan(st, arts, judge_fn)
+        if not off:
+            continue
+        m["off_topic"] += len(off)
+        m["examples"] += [{"story": st["title"][:30], "article": a["title"][:40]} for a in off[:3]]
+        hidden += [{"storyline_id": st["id"], "issue_id": a["id"], "title": a["title"]} for a in off]
+    m["examples"] = m["examples"][:20]
+    m["off_topic_rate"] = round(m["off_topic"] / max(1, m["articles"]), 3)
+    print(f"[사안 기사] 사안 {m['stories']} · 붙은 기사 {m['articles']} · 관계없는 기사 {m['off_topic']}")
+    for ex in m["examples"][:8]:
+        print(f"    {ex['story']}  ←  {ex['article']}")
+    if apply and hidden:
+        from model_caps import QUALITY_MODEL
+        backup["story_off_topic"] = hidden
+        for h in hidden:
+            client.table("storyline_offtopic").upsert({
+                "storyline_id": h["storyline_id"], "issue_id": h["issue_id"], "model": QUALITY_MODEL}).execute()
+            client.table("storyline_articles").update({"hidden": True, "hidden_reason": "off_topic"}) \
+                .eq("storyline_id", h["storyline_id"]).eq("issue_id", h["issue_id"]).execute()
+        m["fixed"] = True
+    return m
+
+
 # ── 평가: 사람이 라벨 붙인 연결 ─────────────────────────────────────────
 
 def golden_items(data: dict, client=None) -> dict[str, dict]:
@@ -571,6 +669,9 @@ def main() -> int:
     ap.add_argument("--bundles-llm", action="store_true", help="사건 묶음 표본을 LLM 으로 본다 (하루 한 번)")
     ap.add_argument("--link-days", type=int, default=3, help="다시 볼 판정 연결의 기간")
     ap.add_argument("--source", default="manual")
+    ap.add_argument("--stories-days", type=float, default=0,
+                    help="이 기간 안에 바뀐 사안의 붙은 기사를 LLM 으로 본다 (0 = 안 봄)")
+    ap.add_argument("--stories-new-only", action="store_true", help="그 기간에 새 기사가 붙은 사안만")
     ap.add_argument("--eval")
     ap.add_argument("--judge-shown")
     ap.add_argument("--show-golden")
@@ -596,6 +697,9 @@ def main() -> int:
         "bundles": bundles(client, args.bundles_llm),
         "stories": stories(client),
     }
+    if args.stories_days:
+        metrics["story_articles"] = story_articles(client, args.apply, args.stories_days, backup,
+                                                   new_only=args.stories_new_only)
     fixed = None
     if backup:
         path = f"structure_audit_backup_{NOW:%Y%m%d_%H%M%S}.json"

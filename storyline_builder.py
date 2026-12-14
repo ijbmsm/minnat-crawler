@@ -229,6 +229,20 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
                       f"(겹침 {shared[sid]}/{totals.get(sid)}, 묶음 기사 {len(articles)})")
         if prior:
             claimed.add(prior["id"])
+            # 점검(structure_audit)이 이 사안과 관계없다고 본 기사는 빼고 쓴다 — 섞인 사건 묶음이
+            # 끌고 온 기사(예: 장관 임명 사안의 순방 일정·지지율 조사)가 다시 붙지 않게
+            off_ids = offtopic_ids(client, prior["id"])
+            if off_ids and any(a.get("id") in off_ids for a in articles):
+                articles = [a for a in articles if a.get("id") not in off_ids]
+                basis = articles or members
+                status, ended = story_status(basis)
+                chunks = split_chapters(basis)
+                if not chunks:
+                    continue
+                chapters = [
+                    {"position": i, "when": when_label(ch), "grade": chapter_grade(ch), "events": ch}
+                    for i, ch in enumerate(chunks, 1)
+                ]
         if only is not None:
             if not prior or prior.get("slug") not in only:
                 continue
@@ -651,11 +665,21 @@ def refresh_reason(prior: dict, articles: list[dict], now: datetime | None = Non
     return None
 
 
+def offtopic_ids(client, story_id: str) -> set[str]:
+    """점검이 이 사안과 관계없다고 본 기사 (storyline_offtopic, 041). 표가 없으면 빈 집합."""
+    try:
+        rows = fetch_all(lambda a, b: client.table("storyline_offtopic").select("issue_id")
+                         .eq("storyline_id", story_id).order("issue_id").range(a, b).execute().data)
+    except Exception:
+        return set()
+    return {r["issue_id"] for r in rows}
+
+
 def links_changed(client, story_id: str, chapters: list[dict]) -> bool:
-    """화면에 붙은 기사와 지금 묶음의 기사가 다른가."""
+    """화면에 붙은 기사와 지금 묶음의 기사가 다른가 (내린 기사는 화면에 없으니 빼고 본다)."""
     want = {r["issue_id"] for ch in chapters for r in article_rows(story_id, "", ch)}
     have = {r["issue_id"] for r in fetch_all(lambda a, b: client.table("storyline_articles")
-            .select("issue_id").eq("storyline_id", story_id).order("issue_id")
+            .select("issue_id").eq("storyline_id", story_id).eq("hidden", False).order("issue_id")
             .range(a, b).execute().data)}
     return want != have
 

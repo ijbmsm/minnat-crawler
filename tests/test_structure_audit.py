@@ -80,3 +80,94 @@ def test_rejudge_keeps_gate_drops_and_applies_same_none_and_flips():
         return [{"item": c, "kind": said[c["id"]][0], "raw": {"relation": said[c["id"]][1]}} for c in cands]
     changed = rejudge(old, items, judge)
     assert sorted(ch["old"]["related_id"] for ch in changed) == ["c", "d", "e"]
+
+
+def test_story_offtopic_plan_picks_and_guards_over_half():
+    from structure_audit import story_offtopic_plan
+    story = {"slug": "s", "title": "한준호 행정안전부 장관 지명·임명", "blurb": ""}
+    arts = [{"id": f"a{i}", "title": t} for i, t in enumerate([
+        "한준호 행안부 장관 후보자 청문회", "이 대통령 G20 순방 출국", "한준호 임명안 재가",
+        "대통령 지지율 33.2%", "한준호 청문보고서 채택", "성분헌혈=조혈모세포 기증 주장 검증"])]
+
+    def judge(title, blurb, titles):
+        return [i for i, t in enumerate(titles) if "한준호" not in t]
+
+    off = story_offtopic_plan(story, arts, judge)
+    assert [a["id"] for a in off] == ["a1", "a3", "a5"]
+
+    # 거의 다 관계없다고 하면 믿지 않는다
+    assert story_offtopic_plan(story, arts, lambda *_: [0, 1, 2, 3, 4]) == []
+    # 판정 실패면 아무것도 내리지 않는다
+    assert story_offtopic_plan(story, arts, lambda *_: None) == []
+
+
+class _Q:
+    def __init__(self, db, table):
+        self.db, self.table, self.filters, self.op, self.payload = db, table, {}, "select", None
+
+    def select(self, *_):
+        return self
+
+    def eq(self, k, v):
+        self.filters[k] = v
+        return self
+
+    def gte(self, *_):
+        return self
+
+    def order(self, *_):
+        return self
+
+    def range(self, *_):
+        return self
+
+    def upsert(self, row):
+        self.op, self.payload = "upsert", row
+        return self
+
+    def update(self, row):
+        self.op, self.payload = "update", row
+        return self
+
+    def execute(self):
+        class R:
+            pass
+        r = R()
+        if self.op == "select":
+            r.data = self.db["select"].get(self.table, [])
+        else:
+            self.db["writes"].append((self.table, self.op, self.payload, dict(self.filters)))
+            r.data = []
+        return r
+
+
+class _Client:
+    def __init__(self, db):
+        self.db = db
+
+    def table(self, name):
+        return _Q(self.db, name)
+
+
+def test_story_articles_hides_offtopic_and_records_it():
+    import structure_audit as sa
+    recent = sa.NOW.isoformat()
+    db = {"writes": [], "select": {
+        "storylines": [{"id": "st1", "slug": "s", "title": "한준호 장관 임명", "blurb": ""}],
+        "storyline_articles": [{"issue_id": f"i{i}", "issues": {"title": t, "created_at": recent}}
+                               for i, t in enumerate(["한준호 청문회", "G20 순방 출국", "한준호 임명", "한준호 보고서"])],
+    }}
+    backup = {}
+    m = sa.story_articles(_Client(db), True, 1, backup,
+                          judge_fn=lambda title, blurb, titles: [i for i, t in enumerate(titles) if "한준호" not in t])
+    assert m["off_topic"] == 1 and m["articles"] == 4
+    assert backup["story_off_topic"][0]["issue_id"] == "i1"
+    kinds = [(t, op) for t, op, *_ in db["writes"]]
+    assert ("storyline_offtopic", "upsert") in kinds and ("storyline_articles", "update") in kinds
+    upd = [w for w in db["writes"] if w[0] == "storyline_articles"][0]
+    assert upd[2] == {"hidden": True, "hidden_reason": "off_topic"} and upd[3]["issue_id"] == "i1"
+
+    # 읽기만 하면 아무것도 쓰지 않는다
+    db["writes"].clear()
+    sa.story_articles(_Client(db), False, 1, {}, judge_fn=lambda *a: [1])
+    assert db["writes"] == []
