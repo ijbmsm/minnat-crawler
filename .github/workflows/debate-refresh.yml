@@ -1,0 +1,52 @@
+name: 쟁점 토론 결론 확인
+
+# 사안에 결정적인 소식(임명 재가, 법안 통과, 판결 선고 등)이 들어오면 토론 질문이 열린 채로 남지 않게
+# "결론" 을 붙이고 투표를 닫는다 (storyline_debate.py --refresh). 표는 그대로 둔다.
+# 사안의 기사 묶음이나 '지금' 요약이 바뀐 토론만 모델에 묻는다.
+on:
+  schedule:
+    # 30분마다. 빠른 소식 수집이 사안을 갱신한 뒤 늦어도 30분 안에 반영된다
+    - cron: '15,45 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "preview: 출력만 / apply: 저장 / slug-preview · slug-apply: 지정한 사안만 (바뀌지 않아도 다시 본다)"
+        type: choice
+        options: [preview, apply, slug-preview, slug-apply]
+        default: preview
+      slugs:
+        description: "slug-* 에서 쓸 사안 slug (쉼표로 여러 개)"
+        type: string
+        default: ""
+
+concurrency:
+  group: debate-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      MODE: ${{ inputs.mode || 'apply' }}
+      SLUGS: ${{ inputs.slugs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_storyline_debate.py
+      - name: 실행
+        run: |
+          case "$MODE" in
+            preview)      python storyline_debate.py --refresh --limit 30 ;;
+            apply)        python storyline_debate.py --refresh --apply --limit 30 ;;
+            slug-preview) python storyline_debate.py --refresh --slug "$SLUGS" ;;
+            slug-apply)   python storyline_debate.py --refresh --slug "$SLUGS" --apply ;;
+            *) echo "unknown mode $MODE"; exit 1 ;;
+          esac
