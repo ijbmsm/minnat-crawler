@@ -151,3 +151,19 @@ def test_meta_words_rejected():
 def test_short_article_skipped_without_model_call():
     easy, problems = ee.write_article_easy({"title": "강훈식 사의 표현", "summary": "사진 설명."})
     assert easy is None and problems
+
+
+def test_bad_next_is_dropped_when_lenient():
+    src, dates = _src()
+    raw = _raw(next="국회가 다시 논의해요.", next_kind="procedure")
+    easy, _ = ee.validate_story(raw, src, dates, set())
+    assert easy is None
+    easy, problems = ee.validate_story(raw, src, dates, set(), lenient=True)
+    assert easy is not None, problems
+    assert easy["next"] == "" and easy["next_kind"] == "none"
+
+
+def test_word_with_particle_not_person():
+    src, dates = _src()
+    easy, problems = ee.validate_story(_raw(why="소수당 대표가 반대했어요. 보통은 국회와 대통령이 정해요."), src, dates, set())
+    assert not any("사람" in p for p in problems), problems

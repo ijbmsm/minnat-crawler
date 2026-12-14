@@ -100,7 +100,8 @@ NOT_NAMES = {
     "후보", "부처", "담당", "주무", "관련", "같은", "다른", "새",
 }
 # 이름이 아니라 말끝이 직함 앞에 온 경우 ("보고서를 내지 않아도 대통령이")
-NOT_NAME_ENDINGS = ("아도", "어도", "해도", "라도", "고", "는", "을", "를", "의", "에", "며", "면", "요", "게", "다", "했", "할", "된", "인")
+NOT_NAME_ENDINGS = ("아도", "어도", "해도", "라도", "고", "는", "을", "를", "의", "에", "며", "면", "요", "게", "다", "했", "할", "된", "인",
+                    "와", "과", "당", "측", "들", "회", "도", "서", "로")
 # 이름일 수 있는 첫 글자 — "채택돼도 대통령이" 같은 말끝을 사람으로 잘못 잡지 않게, 성씨로 시작하는 3글자만 본다
 SURNAMES = set("김이박최정강조윤장임한오서신권황안송전홍유고문양손배백허남심노하곽성차주우구민류나진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예경봉")
 DOUBLE_SURNAMES = ("남궁", "황보", "제갈", "선우", "독고", "사공", "서문")
@@ -375,7 +376,9 @@ def flow_names(flow: dict | None) -> set[str]:
     return names
 
 
-def validate_story(raw: dict | None, source: str, dates: list[date], names: set[str]) -> tuple[dict | None, list[str]]:
+def validate_story(raw: dict | None, source: str, dates: list[date], names: set[str],
+                   lenient: bool = False) -> tuple[dict | None, list[str]]:
+    """lenient: 걸린 곳이 "다음엔" 뿐이면 다음엔을 비우고 통과시킨다 (한 줄로·왜 중요해만으로도 쓸모가 있다)."""
     if not isinstance(raw, dict):
         return None, ["형식 오류"]
     problems: list[str] = []
@@ -399,6 +402,9 @@ def validate_story(raw: dict | None, source: str, dates: list[date], names: set[
         kind = "none"
     out["next_kind"] = kind
     out["terms"] = check_terms(raw.get("terms") or [], source, names)
+    if problems and lenient and all(p.startswith("next:") for p in problems):
+        out["next"], out["next_kind"] = "", "none"
+        return out, []
     return (None if problems else out), problems
 
 
@@ -418,11 +424,12 @@ def write_story_easy(title: str, flow: dict | None, status: str | None, model: s
     names = flow_names(flow)
 
     def attempt(feedback: list[str], head: str = "지난 원고에서 고칠 점") -> tuple[dict | None, list[str]]:
+        lenient = bool(feedback)
         prompt = source + (f"\n\n## {head}\n" + "\n".join(f"- {p}" for p in feedback[:10]) if feedback else "")
         raw = call_json(model, STORY_SYSTEM, prompt, STORY_SCHEMA)
         if raw is None:
             return None, ["모델 호출 실패"]
-        return validate_story(raw, source, dates, names)
+        return validate_story(raw, source, dates, names, lenient=lenient)
 
     easy, problems = attempt([])
     if not easy and problems != ["모델 호출 실패"]:
@@ -537,7 +544,9 @@ GLOSSARY_SYSTEM = """너는 중학생용 사회 교과서 편집자다. 한국 �
 
 ## 낱말마다
 - term: 받은 낱말 그대로.
-- skip: 뉴스 용어가 아니거나(사람 이름·일반 낱말·지명), 뜻이 여러 가지라 한 줄로 못 푸는 경우 true. 그 밖에는 false.
+- skip: 뉴스 용어가 아니거나(사람 이름·일반 낱말·지명), 뜻이 여러 가지라 한 줄로 못 푸는 경우 true.
+  어른 대부분이 아는 말(장관, 대통령실, 임명, 지지율, 대변인, 무죄, 징역, 관세, 보조금 같은 말)도 true — 밑줄이 많으면 오히려 안 읽힌다.
+  그 밖에는 false.
 - short: 한 줄 뜻. 해요체 1문장, 45자 이내. "~하는 것이에요", "~하는 곳이에요" 처럼 바로 뜻부터.
 - detail: 2~3문장, 160자 이내. 왜 있는 제도인지, 보통 어떤 순서로 흘러가는지, 헷갈리기 쉬운 말과의 차이.
 - aliases: 뉴스에서 같은 뜻으로 쓰는 다른 표기 (줄임말·긴 이름). 없으면 빈 배열.
