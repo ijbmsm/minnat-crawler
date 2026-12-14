@@ -16,8 +16,9 @@ on:
         default: ""
 
 # 크롤러도 매 실행 끝에 사안을 다시 만든다. 둘이 겹치면 서로 덮어쓰므로 같은 그룹에서 줄을 세운다.
+# 흐름(flow-*)은 storylines.flow 칸만 쓰므로 크롤러를 몇 시간씩 세워 두지 않게 따로 줄을 선다.
 concurrency:
-  group: crawl
+  group: ${{ startsWith(inputs.mode, 'flow') && 'storyline-flow' || 'crawl' }}
   cancel-in-progress: false
 
 jobs:
@@ -62,4 +63,4 @@ jobs:
       # 흐름이 빈 사안 전부 — 돌리기 전에 storylines 를 backup 스키마에 복사해 둘 것
       - name: 흐름 채우기 (빈 사안 전부)
         if: ${{ inputs.mode == 'flow-missing' }}
-        run: python storyline_flow.py --missing --apply
+        run: python storyline_flow.py --missing --apply --workers 6

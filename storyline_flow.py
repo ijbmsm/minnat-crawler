@@ -35,6 +35,7 @@ CLI:
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import argparse
 import json
 import re
@@ -556,6 +557,7 @@ def main() -> int:
     ap.add_argument("--missing", action="store_true", help="flow 가 빈 사안 전부")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--workers", type=int, default=1, help="모델 호출을 동시에 몇 개")
     args = ap.parse_args()
 
     from db import get_client, load_politician_positions
@@ -577,28 +579,45 @@ def main() -> int:
     if args.limit:
         stories = stories[: args.limit]
 
-    ok = fail = 0
-    for s in stories:
-        arts = story_articles(client, s["id"])
-        print(f"\n== {s['slug']} · {s['title']} · 기사 {len(arts)}건")
-        flow = write_flow(s["title"], arts, positions)
-        if not flow:
-            fail += 1
-            print("  → 실패 (옛 flow 유지)")
-            continue
-        ok += 1
+    def show(s, flow):
         sm = flow["summary"]
-        print(f"  무슨 일: {sm['what']}")
-        for side in sm["sides"]:
-            print(f"  · {side['who']}({side['party']}): {side['says']}")
-        print(f"  지금({sm['as_of']}): {sm['now']}")
+        lines = [f"\n== {s['slug']} · {s['title']}", f"  무슨 일: {sm['what']}"]
+        lines += [f"  · {x['who']}({x['party']}): {x['says']}" for x in sm["sides"]]
+        lines.append(f"  지금({sm['as_of']}): {sm['now']}")
         for i, b in enumerate(flow["beats"]):
             arrow = f"↳{b['reacts_to']} " if b["reacts_to"] >= 0 else ""
-            print(f"  {i:2d} {b['date']} [{b['kind']}] {arrow}{b['who']}({b['party']}): {b['text']}  ({len(b['issue_ids'])}건)")
-        print(f"  상관없는 기사 {len(flow['off_topic'])}건")
-        if args.apply:
-            client.table("storylines").update({"flow": flow}).eq("id", s["id"]).execute()
-            print("  → 저장")
+            lines.append(f"  {i:2d} {b['date']} [{b['kind']}] {arrow}{b['who']}({b['party']}): {b['text']}  ({len(b['issue_ids'])}건)")
+        lines.append(f"  상관없는 기사 {len(flow['off_topic'])}건")
+        print("\n".join(lines), flush=True)
+
+    # 기사 읽기·저장은 이 스레드에서, 모델 호출만 나눠서 돌린다 (사안이 수백 개면 한 줄로는 몇 시간 걸린다)
+    jobs = []
+    for s in stories:
+        arts = story_articles(client, s["id"])
+        if len(arts) < 3:
+            print(f"== {s['slug']} · 기사 {len(arts)}건 — 흐름을 만들기엔 적어 건너뜀")
+            continue
+        jobs.append((s, arts))
+
+    ok = fail = 0
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        futures = {pool.submit(write_flow, s["title"], arts, positions): s for s, arts in jobs}
+        for fut in as_completed(futures):
+            s = futures[fut]
+            try:
+                flow = fut.result()
+            except Exception as e:  # 한 사안이 실패해도 나머지는 계속
+                print(f"== {s['slug']} → 오류: {e}", flush=True)
+                flow = None
+            if not flow:
+                fail += 1
+                print(f"== {s['slug']} → 실패 (옛 flow 유지)", flush=True)
+                continue
+            ok += 1
+            show(s, flow)
+            if args.apply:
+                client.table("storylines").update({"flow": flow}).eq("id", s["id"]).execute()
+                print(f"  → 저장 ({ok + fail}/{len(jobs)})", flush=True)
     print(f"\n성공 {ok} · 실패 {fail}")
     return 0 if fail == 0 else 2
 
