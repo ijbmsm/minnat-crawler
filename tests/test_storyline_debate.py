@@ -66,3 +66,34 @@ def test_not_debatable():
 def test_question_format():
     d, _ = sd.validate(_raw(question="CPTPP 가입 추진"), _rows(), None)
     assert d is None
+
+
+# ── 결론 확인 ──
+
+def _articles(n=5):
+    return [{"id": f"i{k}", "title": f"기사{k}", "summary": "요약", "published_at": f"2026-12-{10 + k:02d}T01:00:00Z",
+             "source_name": "연합뉴스"} for k in range(1, n + 1)]
+
+
+def test_recent_rows_orders_and_numbers():
+    rows = sd.recent_rows(list(reversed(_articles(5))), n=3)
+    assert [r["id"] for r in rows] == ["i3", "i4", "i5"]
+    assert [r["_sid"] for r in rows] == ["a1", "a2", "a3"]
+
+
+def test_state_key_changes_with_articles_and_now():
+    a = _articles(3)
+    k1 = sd.state_key(a, {"summary": {"now": "청문보고서 채택"}})
+    assert k1 == sd.state_key(list(reversed(a)), {"summary": {"now": "청문보고서 채택"}})
+    assert k1 != sd.state_key(a + _articles(4)[3:], {"summary": {"now": "청문보고서 채택"}})
+    assert k1 != sd.state_key(a, {"summary": {"now": "대통령 재가"}})
+
+
+def test_validate_conclusion():
+    rows = sd.recent_rows(_articles(3))
+    assert sd.validate_conclusion({"decided": False, "conclusion": "", "sources": []}, rows) == (None, [])
+    ok, probs = sd.validate_conclusion(
+        {"decided": True, "conclusion": "12월 14일 대통령이 임명안을 재가했다.", "sources": ["a3", "a9"]}, rows)
+    assert ok == {"conclusion": "12월 14일 대통령이 임명안을 재가했다.", "issue_ids": ["i3"]} and probs == []
+    bad, probs = sd.validate_conclusion({"decided": True, "conclusion": "재가했다", "sources": ["a9"]}, rows)
+    assert bad is None and probs

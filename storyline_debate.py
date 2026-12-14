@@ -237,6 +237,94 @@ def write_debate(title: str, flow: dict | None, articles: list[dict]) -> tuple[d
     return None, problems
 
 
+# ── 결론 확인 ────────────────────────────────────────────────────────────────
+# 사안에 결정적인 일(임명 재가, 법안 통과·공포, 판결 선고, 공식 철회)이 생기면 토론 질문이 열린 채로 남으면
+# 안 된다. 사안의 기사 묶음이 바뀔 때마다 최근 기사로 "이 질문은 이미 결론이 났나" 를 묻고,
+# 났으면 status=concluded 와 사실 한 문장(conclusion)을 남긴다. 표는 그대로 두고 투표만 닫는다.
+
+RECENT_FOR_CHECK = 40
+
+CONCLUDE_SYSTEM = """너는 신문 토론면 편집자다. 토론 질문 하나와 그 사안의 최근 기사 목록을 받는다.
+이 질문이 이미 결론 난 일이 되었는지 판단한다.
+
+- decided=true 는 질문이 묻는 결정·행동에 최종 결과가 보도된 경우뿐이다. 예: 임명을 재가했다·지명을 철회했다,
+  법안이 본회의를 통과했다·공포됐다·부결됐다, 판결이 선고됐다, 계획을 공식 철회·확정했다, 탄핵심판 결정이 나왔다.
+- 중간 단계(상임위·소위 통과, 보고서 채택, 발의, 검토 중, 예정, 합의 추진, 요구·촉구)는 결론이 아니다. false.
+- 기사에 나온 사실만 쓴다. 추측하지 않는다.
+- conclusion: decided=true 일 때 무엇이 언제 어떻게 확정됐는지 사실 한 문장 (날짜 포함, 90자 안팎).
+  누가 옳았는지, 평가, 감정을 돋우는 말은 쓰지 않는다. false 면 빈 문자열.
+- sources: 결론의 근거 기사 id (a1 형식) 1~3개.
+"""
+
+CONCLUDE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "decided": {"type": "boolean"},
+        "conclusion": {"type": "string"},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["decided", "conclusion", "sources"],
+    "additionalProperties": False,
+}
+
+
+def recent_rows(articles: list[dict], n: int = RECENT_FOR_CHECK) -> list[dict]:
+    """최근 기사 n건을 날짜순으로, a1.. 를 붙여서."""
+    from storyline_flow import kst_date
+    rows = [{**a, "_date": kst_date(a.get("published_at"))} for a in articles if a.get("id")]
+    rows = [r for r in rows if r["_date"]]
+    rows.sort(key=lambda r: (r["_date"], str(r.get("published_at") or ""), str(r["id"])))
+    rows = rows[-n:]
+    for i, r in enumerate(rows, 1):
+        r["_sid"] = f"a{i}"
+    return rows
+
+
+def state_key(articles: list[dict], flow: dict | None) -> str:
+    """사안 기사 묶음·지금 요약이 바뀌었는지 보는 지문."""
+    import hashlib
+    ids = sorted(str(a.get("id")) for a in articles if a.get("id"))
+    now = (((flow or {}).get("summary") or {}).get("now") or "").strip()
+    return hashlib.sha1(("|".join(ids) + "#" + now).encode()).hexdigest()[:16]
+
+
+def validate_conclusion(raw: dict | None, rows: list[dict]) -> tuple[dict | None, list[str]]:
+    if not raw or not raw.get("decided"):
+        return None, []
+    by_sid = {r["_sid"]: r for r in rows}
+    text = filter_expression(str(raw.get("conclusion") or "").strip())[0].strip()
+    ids = [str(by_sid[s]["id"]) for s in (raw.get("sources") or []) if s in by_sid]
+    problems = []
+    if not text:
+        problems.append("결론 문장이 비었다")
+    if len(text) > 200:
+        problems.append("결론 문장이 너무 길다")
+    if not ids:
+        problems.append("결론 근거 기사가 없다")
+    bad = [w for w in LOADED_WORDS if w in text]
+    if bad:
+        problems.append(f"평가어: {bad}")
+    if problems:
+        return None, problems
+    return {"conclusion": text, "issue_ids": list(dict.fromkeys(ids))[:3]}, []
+
+
+def check_concluded(question: str, title: str, flow: dict | None, articles: list[dict]) -> tuple[dict | None, list[str]]:
+    from storyline_flow import _article_line, _call
+    rows = recent_rows(articles)
+    if not rows:
+        return None, ["기사 없음"]
+    s = (flow or {}).get("summary") or {}
+    parts = [f"사안: {title}", f"토론 질문: {question}"]
+    if s.get("now"):
+        parts.append(f"사안 요약의 '지금': {s['now']}")
+    parts += ["", f"## 최근 기사 {len(rows)}건 (날짜는 보도일)"] + [_article_line(r) for r in rows]
+    raw = _call("\n".join(parts), CONCLUDE_SYSTEM, CONCLUDE_SCHEMA)
+    if raw is None:
+        return None, ["모델 호출 실패"]
+    return validate_conclusion(raw, rows)
+
+
 # ── DB ───────────────────────────────────────────────────────────────────────
 
 def candidates(client, limit: int) -> list[dict]:
@@ -293,6 +381,42 @@ def mark_not_debatable(client, storyline_id: str, reason: str) -> None:
     }, on_conflict="storyline_id").execute()
 
 
+def refresh(client, apply: bool, limit: int, force: bool = False, storyline_ids: list[str] | None = None) -> int:
+    """열린 토론 중 사안이 바뀐 것만 결론 여부를 본다."""
+    from storyline_flow import story_articles
+    q = client.table("story_debates").select(
+        "id, storyline_id, question, status, state_key"
+    ).eq("hidden", False).eq("status", "open")
+    if storyline_ids is not None:
+        q = q.in_("storyline_id", storyline_ids or ["00000000-0000-0000-0000-000000000000"])
+    debates = q.limit(500).execute().data or []
+    checked = closed = 0
+    for d in debates:
+        if limit and checked >= limit:
+            break
+        st = client.table("storylines").select("title, flow").eq("id", d["storyline_id"]).limit(1).execute().data or []
+        story = st[0] if st else {}
+        articles = story_articles(client, d["storyline_id"])
+        key = state_key(articles, story.get("flow"))
+        if key == d.get("state_key") and not force:
+            continue
+        checked += 1
+        result, problems = check_concluded(d["question"], story.get("title", ""), story.get("flow"), articles)
+        now = datetime.now(timezone.utc).isoformat()
+        upd = {"state_key": key, "checked_at": now}
+        if result:
+            closed += 1
+            print(f"■ 결론: {d['question']}\n  → {result['conclusion']} ({len(result['issue_ids'])}건)")
+            upd.update({"status": "concluded", "conclusion": result["conclusion"],
+                        "conclusion_issue_ids": result["issue_ids"], "concluded_at": now})
+        else:
+            print(f"· 열림: {d['question']}" + (f"  ({problems[:2]})" if problems else ""))
+        if apply:
+            client.table("story_debates").update(upd).eq("id", d["id"]).execute()
+    print(f"\n확인 {checked}개 · 결론 {closed}개")
+    return 0
+
+
 def main() -> int:
     from db import get_client
     from storyline_flow import story_articles
@@ -301,8 +425,16 @@ def main() -> int:
     ap.add_argument("--missing", action="store_true")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--limit", type=int, default=15)
+    ap.add_argument("--refresh", action="store_true", help="열린 토론이 결론 났는지 확인")
+    ap.add_argument("--force", action="store_true", help="--refresh 에서 바뀌지 않은 사안도 다시 본다")
     args = ap.parse_args()
     client = get_client()
+    if args.refresh:
+        ids = None
+        if args.slug:
+            ids = [r["id"] for r in client.table("storylines").select("id").in_(
+                "slug", [x.strip() for x in args.slug.split(",") if x.strip()]).execute().data or []]
+        return refresh(client, args.apply, 0 if args.slug else args.limit, args.force or bool(args.slug), ids)
     if args.slug:
         targets = client.table("storylines").select("id, slug, title, flow") \
             .in_("slug", [s.strip() for s in args.slug.split(",") if s.strip()]).execute().data or []
