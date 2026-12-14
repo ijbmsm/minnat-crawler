@@ -774,15 +774,40 @@ def pending_terms(client, glossary: dict[str, dict], limit: int = 200) -> list[s
     return ordered[:limit]
 
 
-def stories_to_write(client, slugs: list[str], stale: bool, limit: int) -> list[dict]:
+def stories_to_write(client, slugs: list[str], stale: bool, limit: int,
+                     updated_since: str | None = None) -> list[dict]:
     q = client.table("storylines").select("id, slug, title, status, flow, easy").eq("hidden", False)
     if slugs:
         q = q.in_("slug", slugs)
+    if updated_since:
+        # 방금 다시 쓴 사안만 — 예전부터 실패하던 사안을 30분마다 다시 시도하지 않게
+        q = q.gte("updated_at", updated_since)
     rows = q.limit(1000).execute().data or []
     rows = [r for r in rows if r.get("flow")]
     if stale and not slugs:
         rows = [r for r in rows if (r.get("easy") or {}).get("key") != flow_key(r["title"], r["flow"], r.get("status"))]
     return rows[:limit] if limit else rows
+
+
+def refresh_changed(client, since: datetime, limit: int = 3) -> int:
+    """사안 원고가 막 바뀌었으면 쉽게 보기도 같은 실행에서 다시 쓴다 (빠른 수집·사안 하나 다시 쓰기).
+
+    매시간 --stale 을 기다리면 '임명할지는 아직 안 나왔어요' 같은 옛 설명이
+    임명 기사 옆에 한 시간 가까이 남는다 (2026-12-14 한준호 장관).
+    """
+    targets = stories_to_write(client, [], True, limit, updated_since=since.isoformat())
+    done = 0
+    for s in targets:
+        easy, problems = write_story_easy(s["title"], s["flow"], s.get("status"))
+        if not easy:
+            print(f"  [easy] {s['slug']} 실패: {problems[:3]}")
+            continue
+        client.table("storylines").update({"easy": easy}).eq("id", s["id"]).execute()
+        done += 1
+        print(f"  [easy] {s['slug']} 다시 씀: {easy['one_line']}")
+    if targets:
+        print(f"  [easy] 사안 {done}/{len(targets)} · {cost_line()}")
+    return done
 
 
 ISSUE_COLUMNS = "id, title, summary, published_at, source_name, actor_name, actor_party, easy"

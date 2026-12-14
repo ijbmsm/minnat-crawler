@@ -144,6 +144,12 @@ def run(apply: bool, since_minutes: int = 90) -> int:
         build_storylines(apply=True, refresh_cap=3, fresh_since=started - timedelta(minutes=since_minutes))
     except Exception as e:
         print(f"  [warn] 사안 재구성 실패: {e}")
+    # 다시 쓴 사안의 쉽게 보기도 지금 — 매시간 실행을 기다리면 옛 '다음엔?' 이 남는다
+    try:
+        from easy_explain import refresh_changed
+        refresh_changed(get_client(), since=started, limit=3)
+    except Exception as e:
+        print(f"  [warn] 쉽게 보기 갱신 실패: {e}")
     return 0
 
 

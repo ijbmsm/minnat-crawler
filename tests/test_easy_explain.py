@@ -167,3 +167,62 @@ def test_word_with_particle_not_person():
     src, dates = _src()
     easy, problems = ee.validate_story(_raw(why="소수당 대표가 반대했어요. 보통은 국회와 대통령이 정해요."), src, dates, set())
     assert not any("사람" in p for p in problems), problems
+
+
+class _Q:
+    def __init__(self, rows, log):
+        self.rows, self.log = rows, log
+
+    def select(self, *_):
+        return self
+
+    def eq(self, *a):
+        self.log.append(("eq", a))
+        return self
+
+    def in_(self, *a):
+        return self
+
+    def gte(self, col, val):
+        self.log.append(("gte", col, val))
+        return self
+
+    def limit(self, *_):
+        return self
+
+    def update(self, payload):
+        self.log.append(("update", payload["easy"]["one_line"]))
+        return self
+
+    def execute(self):
+        class R:
+            pass
+        r = R()
+        r.data = self.rows
+        return r
+
+
+class _Client:
+    def __init__(self, rows):
+        self.log = []
+        self.rows = rows
+
+    def table(self, _):
+        return _Q(self.rows, self.log)
+
+
+def test_refresh_changed_rewrites_only_recent_stale(monkeypatch):
+    from datetime import datetime, timezone
+    rows = [
+        {"id": "a", "slug": "a", "title": "한준호 장관", "status": "ongoing", "flow": FLOW, "easy": {"key": "old"}},
+        {"id": "b", "slug": "b", "title": "같은 사안", "status": "ongoing", "flow": FLOW,
+         "easy": {"key": ee.flow_key("같은 사안", FLOW, "ongoing")}},
+    ]
+    client = _Client(rows)
+    monkeypatch.setattr(ee, "write_story_easy",
+                        lambda t, f, s, model=None, review=True: ({"one_line": f"새 설명 {t}"}, []))
+    since = datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc)
+    assert ee.refresh_changed(client, since=since) == 1
+    assert ("gte", "updated_at", since.isoformat()) in client.log
+    assert ("update", "새 설명 한준호 장관") in client.log
+    assert not any(e == ("update", "새 설명 같은 사안") for e in client.log)
