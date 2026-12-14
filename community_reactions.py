@@ -230,14 +230,21 @@ PARSERS = {"ruliweb": parse_ruliweb, "bobaedream": parse_bobaedream,
 
 # ── 가져오기 ─────────────────────────────────────────────────────────────────
 
-def fetch_page(source: str, page: int) -> str:
+def fetch_page(source: str, page: int, tries: int = 2) -> str:
     import httpx
     cfg = SOURCES[source]
     url = cfg["url"].format(page=page)
-    r = httpx.get(url, headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"},
-                  timeout=20, follow_redirects=True)
-    r.raise_for_status()
-    return r.content.decode(cfg["encoding"], errors="replace")
+    for attempt in range(tries):
+        try:
+            r = httpx.get(url, headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"},
+                          timeout=30, follow_redirects=True)
+            r.raise_for_status()
+            return r.content.decode(cfg["encoding"], errors="replace")
+        except httpx.TimeoutException:
+            if attempt + 1 >= tries:
+                raise
+            time.sleep(10)
+    raise RuntimeError("unreachable")
 
 
 def crawl_source(source: str, known_ids: set[str], now: datetime) -> list[dict]:
@@ -353,15 +360,16 @@ def _story_lines(storylines: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def judge_batch(titles: list[str], storylines: list[dict]) -> dict[int, tuple[int, str]]:
+def judge_batch(titles: list[str], storylines: list[dict], model: str | None = None) -> dict[int, tuple[int, str]]:
     from model_caps import FAST_MODEL, json_output, text_of, is_refusal
+    model = model or FAST_MODEL
     from storyline_flow import _get_client
     body = "사안\n" + _story_lines(storylines) + "\n\n제목\n" + "\n".join(f"[{i}] {t}" for i, t in enumerate(titles))
     try:
         resp = _get_client().messages.create(
             # 편 가르기는 사안마다 따져야 해서 짧게 생각하게 둔다 (effort low).
             # 2026-12-14 생각 없이 돌린 시험에서 반대 시국선언 기사 제목을 pro_gov 로 다는 일이 잦았다
-            model=FAST_MODEL, max_tokens=12000, system=JUDGE_SYSTEM,
+            model=model, max_tokens=12000, system=JUDGE_SYSTEM,
             messages=[{"role": "user", "content": body}],
             thinking={"type": "adaptive"},
             output_config={**json_output(JUDGE_SCHEMA), "effort": "low"},
@@ -665,17 +673,57 @@ def probe() -> int:
     return 0
 
 
+def eval_models(models: list[str]) -> int:
+    """같은 제목을 여러 모델로 판정해 나란히 찍는다 (DB 안 씀). 사람 눈으로 맞는지 본다."""
+    client = _client()
+    storylines = active_storylines(client)
+    now = datetime.now(KST)
+    titles: list[tuple[str, str]] = []
+    for source in SOURCE_ORDER:
+        if not SOURCES[source]["ai"]:
+            continue
+        for page in (1, 2):
+            try:
+                titles += [(source, r["title"]) for r in PARSERS[source](fetch_page(source, page), now)]
+            except Exception as e:
+                print(f"{source}: {e}")
+            time.sleep(DELAY_SEC)
+    print(f"제목 {len(titles)}개, 사안 {len(storylines)}개")
+    results: dict[str, dict[int, tuple[int, str]]] = {}
+    for m in models:
+        res: dict[int, tuple[int, str]] = {}
+        for k in range(0, len(titles), JUDGE_BATCH):
+            part = judge_batch([t for _, t in titles[k:k + JUDGE_BATCH]], storylines, m)
+            res.update({k + i: v for i, v in part.items()})
+        results[m] = res
+        c = Counter(v[1] for v in res.values())
+        print(f"{m}: 판정 {len(res)} 사안 맞춤 {sum(1 for v in res.values() if v[0] >= 0)} {dict(c)}")
+    slugs = [s["slug"] for s in storylines]
+    for i, (source, t) in enumerate(titles):
+        cells = []
+        for m in models:
+            v = results[m].get(i)
+            cells.append("-" if not v else f"{v[1][:7]}:{slugs[v[0]][:12] if v[0] >= 0 else '·'}")
+        if any(results[m].get(i, (-1, ""))[0] >= 0 for m in models) or len({c for c in cells}) > 1:
+            print(f"  {' | '.join(f'{c:24s}' for c in cells)} [{source}] {t[:70]}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="커뮤니티 반응")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("probe")
     r = sub.add_parser("run")
     r.add_argument("--apply", action="store_true")
+    e = sub.add_parser("eval")
+    e.add_argument("--model", action="append", default=[])
     g = sub.add_parser("aggregate")
     g.add_argument("--apply", action="store_true")
     args = ap.parse_args()
     if args.cmd == "probe":
         return probe()
+    if args.cmd == "eval":
+        return eval_models(args.model or ["claude-haiku-5-5", "claude-sonnet-5-5"])
     if args.cmd == "aggregate":
         client = _client()
         aggregate(client, {s["slug"]: s for s in active_storylines(client)}, args.apply)

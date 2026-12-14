@@ -13,7 +13,7 @@ on:
       mode:
         description: "run: 저장 / dry-run: 출력만 / probe: 첫 쪽 파싱만 / aggregate: 집계만 다시"
         type: choice
-        options: [run, dry-run, probe, aggregate]
+        options: [run, dry-run, probe, aggregate, eval]
         default: run
 
 concurrency:
@@ -29,7 +29,7 @@ jobs:
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       # 가지에 올린 시험은 저장하지 않는다
-      MODE: ${{ inputs.mode || (github.event_name == 'push' && 'dry-run') || 'run' }}
+      MODE: ${{ inputs.mode || (github.event_name == 'push' && 'eval') || 'run' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,4 +46,5 @@ jobs:
             dry-run) python community_reactions.py probe && python community_reactions.py run ;;
             probe) python community_reactions.py probe ;;
             aggregate) python community_reactions.py aggregate --apply ;;
+            eval) python community_reactions.py eval ;;
           esac
