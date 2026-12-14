@@ -6,6 +6,9 @@
   (2) `match_similar_events` 가 영벡터 코사인 거리 NaN 을 최댓값으로 취급해
   "유사 사례"가 무작위로 나왔다(022 로 증상은 막았지만 데이터는 그대로였다).
 
+2026-12-14 부터는 로컬 모델 벡터(embedding_local 컬럼)를 채운다. 옛 OpenAI 벡터
+(embedding 컬럼)는 건드리지 않는다.
+
 이 스크립트는 **비어 있는 행만** 채운다. 정상 임베딩은 건드리지 않는다.
 main.py 전체 실행과 달리 뉴스를 크롤하지 않고, LLM 도 부르지 않으며,
 새 행을 만들지 않는다 — 기존 행의 embedding 컬럼 하나만 UPDATE 한다.
@@ -16,7 +19,8 @@ main.py 전체 실행과 달리 뉴스를 크롤하지 않고, LLM 도 부르지
 """
 import sys
 
-from db import get_client
+from db import fetch_all, get_client
+from config import EMBEDDING_COLUMN
 from event_matcher import get_embedding, EMBEDDING_FAILURES
 
 
@@ -47,13 +51,11 @@ def needs_backfill(embedding) -> bool:
 def run(apply: bool) -> int:
     client = get_client()
 
-    clusters = (
-        client.table("issue_clusters")
-        .select("id, representative_issue_id, embedding, actor_name, summary")
-        .execute()
-        .data
-    )
-    targets = [c for c in clusters if needs_backfill(c.get("embedding"))]
+    # 1000 행 넘게 있으므로 끝까지 넘겨 받는다
+    clusters = fetch_all(lambda a, b: client.table("issue_clusters")
+                         .select(f"id, representative_issue_id, {EMBEDDING_COLUMN}, actor_name, summary")
+                         .order("id").range(a, b).execute().data)
+    targets = [c for c in clusters if needs_backfill(c.get(EMBEDDING_COLUMN))]
 
     print(f"issue_clusters {len(clusters)}건 중 재생성 대상 {len(targets)}건")
     if not targets:
@@ -96,7 +98,7 @@ def run(apply: bool) -> int:
             failed += 1
             continue
 
-        client.table("issue_clusters").update({"embedding": vector}).eq("id", c["id"]).execute()
+        client.table("issue_clusters").update({EMBEDDING_COLUMN: vector}).eq("id", c["id"]).execute()
         filled += 1
         print(f"  [ok] {c['id'][:8]} ← {text[:58]}…")
 

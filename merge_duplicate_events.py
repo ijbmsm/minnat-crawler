@@ -19,7 +19,7 @@ import sys
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from config import EVENT_ACTIVE_DAYS, EVENT_MATCH_THRESHOLD
+from config import EMBEDDING_COLUMN, EVENT_ACTIVE_DAYS, EVENT_MATCH_THRESHOLD
 from db import get_client
 from event_matcher import cosine_similarity
 
@@ -35,7 +35,7 @@ def find_duplicate_pairs(clusters: list[dict]) -> list[tuple[dict, dict, float]]
     """(유지할 것, 흡수될 것, 유사도) 목록. 보도량이 많은 쪽을 유지한다."""
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for c in clusters:
-        if c.get("actor_name") and c.get("category") and c.get("embedding") is not None:
+        if c.get("actor_name") and c.get("category") and c.get(EMBEDDING_COLUMN) is not None:
             groups[(c["actor_name"], c["category"])].append(c)
 
     pairs = []
@@ -47,7 +47,7 @@ def find_duplicate_pairs(clusters: list[dict]) -> list[tuple[dict, dict, float]]
                 gap = abs((_date(b["first_reported_at"]) - _date(a["first_reported_at"])).days)
                 if gap > EVENT_ACTIVE_DAYS:
                     break
-                sim = cosine_similarity(a["embedding"], b["embedding"])
+                sim = cosine_similarity(a[EMBEDDING_COLUMN], b[EMBEDDING_COLUMN])
                 if sim != sim or sim < EVENT_MATCH_THRESHOLD:
                     continue
                 keep, absorb = (a, b) if (a.get("coverage_count") or 1) >= (b.get("coverage_count") or 1) else (b, a)
@@ -59,7 +59,7 @@ def run(apply: bool) -> int:
     client = get_client()
     clusters = (
         client.table("issue_clusters")
-        .select("id, actor_name, category, camp, summary, embedding, coverage_count, "
+        .select(f"id, actor_name, category, camp, summary, {EMBEDDING_COLUMN}, coverage_count, "
                 "issue_count, first_reported_at, last_reported_at, is_active")
         .execute()
         .data

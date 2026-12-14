@@ -19,10 +19,13 @@ ASSEMBLY_API_KEY = os.environ.get("ASSEMBLY_API_KEY", "")
 NAVER_CLIENT_ID = os.environ.get("NAVER_CLIENT_ID", "")
 NAVER_CLIENT_SECRET = os.environ.get("NAVER_CLIENT_SECRET", "")
 
-# OpenAI Embedding
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
-EMBEDDING_MODEL = "text-embedding-3-small"
-EMBEDDING_DIMENSIONS = 1536
+# 임베딩 — 로컬 모델(fastembed). 2026-12-14 OpenAI text-embedding-3-small 에서 교체.
+# 옛 OpenAI 벡터는 issue_clusters.embedding 에 그대로 남아 있고, 새 벡터는
+# embedding_local 에 쓴다. 두 벡터는 서로 비교할 수 없다 — 섞어 쓰지 않는다.
+EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+EMBEDDING_PREFIX = ""
+EMBEDDING_DIMENSIONS = 768
+EMBEDDING_COLUMN = "embedding_local"
 
 # Event 매칭 임계값
 # 2026-09-19 실측으로 0.85 → 0.78. 한국어 요약은 거의 같은 문장도 0.77 대에 머문다:

@@ -8,6 +8,7 @@ criminal_stage·source_tier·verified·position_weight 는 전부 멤버 최댓�
 같은 파일에서 매칭 쪽도 함께 본다. 카테고리가 다른 사건에 임베딩만으로 자동 확정하면
 공식 처분 기사가 archive 사건으로 조용히 빨려 들어간다.
 """
+from config import EMBEDDING_COLUMN
 from event_manager import _best_category, recalculate_event_score
 from event_matcher import stage2_embedding_match
 
@@ -70,7 +71,7 @@ class TestScoreAfterPromotion:
 class TestCrossCategoryConfirm:
     """카테고리가 다른 사건은 임베딩만으로 확정하지 않는다."""
 
-    EVENT = {"id": "e1", "category": "policy_record", "embedding": [1.0, 0.0]}
+    EVENT = {"id": "e1", "category": "policy_record", EMBEDDING_COLUMN: [1.0, 0.0]}
 
     def test_기본값은_확정을_허용한다(self):
         confirmed, gray = stage2_embedding_match([1.0, 0.0], [self.EVENT])
