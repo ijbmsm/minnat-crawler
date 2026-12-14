@@ -245,6 +245,12 @@ def main():
     def report(name, sims, overlap, extra=""):
         m_, r_ = cutoffs(sims)
         extra = f"{extra} · MATCH≥{m_ if m_ is None else round(m_, 3)} · 양성최저 {r_ if r_ is None else round(r_, 3)}"
+        pos = sorted(s_ for s_, y in zip(sims, ys) if y)
+        neg = sorted(s_ for s_, y in zip(sims, ys) if not y)
+        def pct(xs, q):
+            return None if not xs else round(float(xs[min(len(xs) - 1, int(q * len(xs)))]), 3)
+        extra += (f" · 양성 p10 {pct(pos, 0.10)} p50 {pct(pos, 0.5)}"
+                  f" · 음성 p50 {pct(neg, 0.5)} p90 {pct(neg, 0.9)} p95 {pct(neg, 0.95)} p99 {pct(neg, 0.99)}")
         a = auc(sims, ys)
         f, t = best_f1(sims, ys)
         results.append({"method": name, "auc": round(a, 3), "f1": round(f, 3),

@@ -25,5 +25,6 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
       - run: pip install -r requirements.txt "fastembed>=0.9,<1" "onnxruntime>=1.23"
-      - run: python embedding_eval.py --pairs 240
-      - run: python embedding_eval.py --pairs 300 --hard --models "sentence-transformers/paraphrase-multilingual-mpnet-base-v2,intfloat/multilingual-e5-large,Qwen/Qwen3-Embedding-0.6B-Q,google/embeddinggemma-300m"
+      # 고른 모델(mpnet)만 — 기준값(MATCH/REJECT) 보정용. 다섯 모델 비교는 2026-12-14 실행 49209749058·49213765569 참고
+      - run: python embedding_eval.py --pairs 300 --hard --models "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+      - run: python embedding_eval.py --pairs 400 --models "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
