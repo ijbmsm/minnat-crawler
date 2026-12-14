@@ -77,3 +77,11 @@ def test_plan_event_keeps_representative_group_and_unembedded_articles():
 def test_plan_event_nothing_to_split():
     embs = {"rep": [1.0, 0.0], "same": [0.99, 0.1]}
     assert plan_event([_m("rep", 1), _m("same", 1, 1)], "rep", embs, cos) == ([], [])
+
+
+def test_recluster_group_span_counts_from_first_article():
+    # 매일 하나씩 이어지는 비슷한 기사도 첫 기사에서 7일을 넘으면 새 묶음
+    embs = {f"d{d}": [1.0, 0.0] for d in range(1, 12)}
+    members = [_m(f"d{d}", d) for d in range(1, 12)]
+    groups = recluster(members, embs, cos)
+    assert [len(g) for g in groups] == [8, 3]
