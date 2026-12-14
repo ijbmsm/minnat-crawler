@@ -1,0 +1,135 @@
+"""이슈 레이더 — 파싱·묶기·문턱·설명 거르기 (네트워크 없이)."""
+from datetime import datetime, timedelta, timezone
+
+import radar as rd
+
+NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+
+
+def _n(title, outlet, mins=30):
+    return {"source": f"news:{outlet}", "kind": "news", "title": title, "url": f"https://n/{outlet}/{abs(hash(title))}",
+            "metric": None, "ai_ok": True, "published_at": (NOW - timedelta(minutes=mins)).isoformat()}
+
+
+def _c(title, board, mins=20, ai=True):
+    return {"source": f"community:{board}", "kind": "community", "title": title,
+            "url": f"https://c/{board}/{abs(hash(title))}", "metric": 1, "ai_ok": ai, "published_at": None,
+            "seen_at": (NOW - timedelta(minutes=mins)).isoformat()}
+
+
+FILLER = ["환율 1400원대 등락", "프로야구 FA 시장 개장", "서울 아파트값 3주 연속 상승", "반도체 수출 증가세",
+          "미국 연준 금리 동결 전망", "겨울 독감 환자 늘어", "전기차 보조금 개편안", "한파 특보 확대",
+          "카카오 새 서비스 공개", "중국 경기 둔화 우려", "넷플릭스 신작 공개", "물가 상승률 둔화"]
+
+
+def test_parse_ruliweb_strips_rank_and_comment_count():
+    html = '''<a class="deco" href="https://bbs.ruliweb.com/best/board/300143/read/12345?m=all">17 이상민 징역 9년 확정 (52)</a>
+              <a href="/best/board/300143">게시판</a>
+              <a href="https://bbs.ruliweb.com/best/board/300143/read/12346">공지 이용 규칙 안내</a>'''
+    rows = rd.parse_board("ruliweb", html)
+    assert [r["title"] for r in rows] == ["이상민 징역 9년 확정"]
+    assert rows[0]["ai_ok"] is True and rows[0]["url"].endswith("/read/12345")
+
+
+def test_parse_dcbest_is_count_only():
+    html = '<a href="/board/view/?id=dcbest&amp;no=998877">[싱갤] 국회 앞 집회 현장</a>'
+    rows = rd.parse_board("dcbest", html)
+    assert rows[0]["title"] == "국회 앞 집회 현장" and rows[0]["ai_ok"] is False
+
+
+def test_parse_trends_keyword_and_news():
+    xml = """<rss><channel><item><title>이상민</title><ht:approx_traffic>2,000+</ht:approx_traffic>
+    <pubDate>Mon, 14 Dec 2026 01:20:00 -0800</pubDate>
+    <ht:news_item><ht:news_item_title>이상민 징역 9년 확정</ht:news_item_title>
+    <ht:news_item_url>https://news.example/a</ht:news_item_url><ht:news_item_source>연합뉴스</ht:news_item_source></ht:news_item>
+    </item></channel></rss>"""
+    rows = rd.parse_trends(xml)
+    assert rows[0]["title"] == "이상민" and rows[0]["metric"] == 2000
+    assert rows[0]["news"][0]["source"] == "news:연합뉴스"
+
+
+def test_wiki_top_skips_special_pages():
+    from datetime import date
+    payload = {"items": [{"articles": [{"article": "위키백과:대문", "views": 9}, {"article": "특수:검색", "views": 8},
+                                       {"article": "이상민_(1965년)", "views": 7}]}]}
+    rows = rd.parse_wiki_top(payload, date(2026, 12, 13))
+    assert [r["title"] for r in rows] == ["이상민 (1965년)"]
+
+
+def test_cluster_joins_news_community_and_trend():
+    rows = [_n("이상민 전 장관 징역 9년 확정", "연합뉴스"), _n("대법, 이상민 징역 9년 확정 판결", "한겨레"),
+            _n("이상민 징역 9년 확정…내란 가담", "조선일보"), _c("이상민 징역 9년 확정 떴네", "ruliweb"),
+            _c("이상민 9년 확정 속보", "ppomppu"),
+            {"source": "trend:google", "kind": "trend", "title": "이상민", "url": "t", "metric": 2000, "ai_ok": True,
+             "published_at": (NOW - timedelta(minutes=40)).isoformat()}]
+    rows += [_n(t, f"o{i % 5}") for i, t in enumerate(FILLER)]
+    groups = rd.cluster_signals(rows)
+    big = max(groups, key=len)
+    kinds = {r["kind"] for r in big}
+    assert kinds == {"news", "community", "trend"}
+    st = rd.cluster_stats(big, NOW)
+    assert st["news_outlets"] == 3 and st["boards"] == 2 and st["trend"]["traffic"] == 2000
+    assert rd.passes_gate(st)
+
+
+def test_gate_rejects_single_board_chatter():
+    st = {"news_outlets": 0, "boards": 1, "trend": None}
+    assert not rd.passes_gate(st)
+    assert rd.passes_gate({"news_outlets": 1, "boards": 2, "trend": None})
+
+
+def test_judgement_drops_generic_anchors():
+    raw = {"same_event": True, "exclude": False, "members": [0, 1, 9], "section": "사회", "title": "“이상민” 징역 확정",
+           "query": "이상민 징역", "anchors": ["논란", "이상민"]}
+    j = rd.clean_judgement(raw, 3)
+    assert j["anchors"] == ["이상민"] and j["members"] == [0, 1] and j["title"] == "이상민 징역 확정"
+    assert rd.clean_judgement({**raw, "anchors": ["논란"]}, 3) is None
+
+
+def test_same_issue_by_anchor_overlap():
+    assert rd.same_issue(["이상민"], ["이상민", "징역"])
+    assert not rd.same_issue(["이상민"], ["한준호"])
+
+
+def _arts():
+    return [{"url": f"https://a/{i}", "title": f"이상민 징역 9년 확정 {i}", "summary": "대법원이 12월 14일 확정했다",
+             "outlet": o, "published_at": (NOW - timedelta(hours=5 - i)).isoformat()}
+            for i, o in enumerate(["연합뉴스", "한겨레", "조선일보", "경향신문"])]
+
+
+def test_validate_explain_drops_uncited_and_bad_dates():
+    raw = {"headline": "이상민 징역 9년 확정", "summary": "대법원이 확정했다",
+           "what": [{"text": "대법원이 징역 9년을 확정했다.", "cites": [1, 2]},
+                    {"text": "근거 없는 문장.", "cites": []},
+                    {"text": "12월 3일 선고가 나왔다.", "cites": [1]}],
+           "why": [{"text": "충격적인 판결이다.", "cites": [1]}],
+           "trail": [{"ref": 2, "text": "확정 보도"}, {"ref": 9, "text": "없는 번호"}],
+           "next": [], "unclear": ["형 집행 시점"]}
+    ex, problems = rd.validate_explain(raw, _arts())
+    assert [s["text"] for s in ex["what"]] == ["대법원이 징역 9년을 확정했다."]
+    assert ex["what"][0]["outlets"] == 2
+    assert ex["why"] == [] and len(ex["trail"]) == 1
+    assert any("날짜" in p for p in problems)
+
+
+def test_verdicts_drop_unsupported():
+    ex = {"what": [{"text": "a", "cites": [1]}, {"text": "b", "cites": [1]}], "why": [{"text": "c", "cites": [1]}],
+          "next": [{"text": "d", "cites": [1]}]}
+    ex, kept, dropped = rd.apply_verdicts(ex, {0: "yes", 1: "partial", 2: "partial", 3: "no"})
+    assert [s["text"] for s in ex["what"]] == ["a"] and [s["text"] for s in ex["why"]] == ["c"]
+    assert ex["next"] == [] and (kept, dropped) == (2, 2)
+
+
+def test_publish_gate_and_status():
+    assert rd.publishable({"articles": 4, "outlets": 3})
+    assert not rd.publishable({"articles": 10, "outlets": 2})
+    rows = [_n("이상민 징역 확정", f"o{i}", mins=10 + i) for i in range(4)]
+    hrs = rd.hourly(rows, ["이상민"], NOW)
+    assert sum(b["news"] for b in hrs) == 4
+    assert rd.status_for(hrs, NOW, NOW) == "rising"
+    assert rd.status_for(hrs, NOW - timedelta(hours=60), NOW) == "past"
+
+
+def test_slug_stable():
+    a = rd.issue_slug("사회", ["이상민", "징역"], NOW)
+    assert a == rd.issue_slug("사회", ["징역", "이상민"], NOW) and a.startswith("society-20261214-")
