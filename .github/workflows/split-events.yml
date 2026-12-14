@@ -1,6 +1,6 @@
 name: 잘못 묶인 사건 기사 떼기
 
-# 수동 실행 전용. 임베딩이 "다른 사건"이라고 한 기사가 행위자만 같다고 붙어 있던 것을 뗀다
+# 수동 실행 전용. 임베딩이 "다른 사건"이라고 한 기사가 행위자만 같다고 붙어 있던 사건을 같은 일끼리 다시 나눈다
 # (event_matcher 수정 PR #52 이전에 쌓인 것). 돌리기 전에 issues.event_id·cluster_issues 를
 # 백업 테이블에 복사해 둘 것. apply 는 떼고 나서 바뀐 사안만 다시 쓴다.
 on:
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   split:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
