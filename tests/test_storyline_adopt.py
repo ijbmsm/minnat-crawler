@@ -1,0 +1,19 @@
+"""새 묶음이 옛 사안을 이어받는다 (2026-12-14: 한준호 사안 세 벌)."""
+from storyline_builder import pick_successor
+
+
+def test_가장_많이_겹치는_사안을_이어받는다():
+    group = {f"i{n}" for n in range(60)}
+    shared = {"hanjunho": 38, "gukgam": 9, "budongsan": 1}
+    totals = {"hanjunho": 38, "gukgam": 14, "budongsan": 30}
+    assert pick_successor(group, shared, totals, set()) == "hanjunho"
+
+
+def test_이미_다른_묶음의_사안은_이어받지_않는다():
+    group = {f"i{n}" for n in range(10)}
+    assert pick_successor(group, {"a": 8, "b": 6}, {"a": 8, "b": 6}, {"a"}) == "b"
+
+
+def test_조금만_겹치면_새_사안이다():
+    group = {f"i{n}" for n in range(20)}
+    assert pick_successor(group, {"a": 3}, {"a": 40}, set()) is None

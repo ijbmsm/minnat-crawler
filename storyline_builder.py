@@ -183,6 +183,10 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
 
     made = skipped = failed = migrated = relinked = refreshed = 0
     used_slugs: set[str] = set()
+    # 이번 실행에서 신원으로 바로 찾힐 사안은 다른 묶음이 이어받으면 안 된다
+    run_keys = {group_key_of(m) for _, m in groups}
+    by_id = {r["id"]: r for r in all_rows}
+    claimed: set[str] = {r["id"] for r in all_rows if r.get("group_key") in run_keys}
     for label, members in groups:
         # 장은 **기사 단위**로 자른다.
         # 클러스터 단위로 자르면 first_reported_at(최초 보도일) 하나로 눌려
@@ -211,6 +215,18 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
         # 못 찾으면 새로 만들어 버리고, 그게 중복의 원인이었다.
         legacy = existing.get(group_key(label)) or existing.get(f"slug:{make_slug(label, label)}")
         prior = existing.get(gkey) or legacy
+        if not prior and apply and _has_fp and articles:
+            try:
+                shared, totals = _story_overlap(client, [a.get("id") for a in articles])
+                sid = pick_successor({a.get("id") for a in articles}, shared, totals, claimed)
+            except Exception as e:
+                print(f"  [storyline] 이어받을 사안 찾기 실패 ({label}): {str(e)[:80]}")
+                sid = None
+            if sid and sid in by_id:
+                prior = by_id[sid]
+                print(f"  [storyline] [{label}] 새 묶음이 옛 사안을 이어받음 → {prior['slug']}")
+        if prior:
+            claimed.add(prior["id"])
         if only is not None:
             if not prior or prior.get("slug") not in only:
                 continue
@@ -306,6 +322,9 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
             "people": draft.get("people") or [],
             "match_keywords": group_keywords(members, events),
             "authored_at": datetime.now(timezone.utc).isoformat(),
+            # 목록 정렬·사이트맵 lastmod·dateModified 가 이 칸을 본다. 다시 써도 안 바뀌면
+            # 12월 기사로 다시 쓴 사안이 10월 사안으로 보인다
+            "updated_at": datetime.now(timezone.utc).isoformat(),
             "hidden": False,
         }
         if _has_fp:
@@ -376,6 +395,47 @@ def covering_story_ids(client, issue_ids: list) -> set[str]:
                 .in_("issue_id", ids[i:i + 50]).execute().data) or []
         out |= {r["storyline_id"] for r in rows if r.get("storyline_id")}
     return out
+
+
+# 신원(group_key)으로 못 찾은 새 묶음이 옛 사안의 기사를 이만큼 덮으면 그 사안을 이어받는다.
+# 묶음 규칙이 바뀌거나 큰 소식이 들어와 가장 이른 사건이 달라지면 신원이 바뀐다.
+# 그때마다 새 사안을 만들면 같은 이야기가 여러 벌이 된다
+# (2026-12-14: 한준호 행안부 장관 사안이 세 벌).
+ADOPT_MIN_SHARE = 0.5
+
+
+def pick_successor(group_issue_ids: set, shared_by_story: dict, totals: dict,
+                   excluded: set) -> str | None:
+    """이 묶음이 이어받을 옛 사안. 겹치는 기사가 가장 많은 것.
+
+    겹친 기사가 묶음의 절반 이상이거나 옛 사안 기사의 절반 이상이어야 한다.
+    """
+    best, best_n = None, 0
+    for sid, n in shared_by_story.items():
+        if sid in excluded or n <= best_n:
+            continue
+        total = totals.get(sid) or n
+        if n >= ADOPT_MIN_SHARE * max(1, len(group_issue_ids)) or n >= ADOPT_MIN_SHARE * total:
+            best, best_n = sid, n
+    return best
+
+
+def _story_overlap(client, issue_ids: list) -> tuple[dict, dict]:
+    """기사별로 그 기사를 단 사안을 세고, 그 사안들의 전체 기사 수를 돌려준다."""
+    ids = [i for i in dict.fromkeys(issue_ids) if i]
+    shared: dict[str, int] = {}
+    for i in range(0, len(ids), 50):
+        rows = (client.table("storyline_articles").select("storyline_id, issue_id")
+                .in_("issue_id", ids[i:i + 50]).execute().data) or []
+        seen = {(r["storyline_id"], r["issue_id"]) for r in rows if r.get("storyline_id")}
+        for sid, _ in seen:
+            shared[sid] = shared.get(sid, 0) + 1
+    totals: dict[str, int] = {}
+    for sid in shared:
+        rows = (client.table("storyline_articles").select("issue_id")
+                .eq("storyline_id", sid).execute().data) or []
+        totals[sid] = len({r["issue_id"] for r in rows})
+    return shared, totals
 
 
 def orphan_ids(rows: list[dict], kept_ids: set[str]) -> list[str]:

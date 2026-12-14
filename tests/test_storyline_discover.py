@@ -59,3 +59,70 @@ def test_숫자가_든_낱말은_강한_낱말이_아니다():
 def test_공방_같은_다툼_말로는_잇지_않는다():
     events = [ev(1, "지뢰폭발 조사 여야 공방 설전"), ev(2, "대법관 재제청 여야 공방 설전", day=2)] + _filler()
     assert group_events(events) == []
+
+
+# ── 인사 사안 (2026-12-14: 한준호 기사가 세 사안에 흩어졌다) ──
+from storyline_discover import personnel_subject
+
+PEOPLE = {"한준호", "강유정", "장동혁", "김영진", "이재명"}
+
+
+def test_지명자를_찾는다():
+    cases = {
+        "한준호 후보자 청문보고서 민주당 주도 채택": "한준호",
+        "한준호 청문보고서 채택에 국민의힘 반발": "한준호",
+        "행안위, 한준호 청문보고서 적격·부적격 병기 채택": "한준호",
+        "이 대통령, 한준호·강유정 임명 재가": "한준호",
+        "장동혁, 한준호 장관 임명 재가에 비판 글": "한준호",
+        "李대통령, 한준호 행안장관·강유정 문체장관 후보자 임명 재가": "한준호",
+        "강유정 문체부 장관 후보자 지명": "강유정",
+        "민주당 의원 2명, 한준호 후보자 임명 촉구": "한준호",
+    }
+    for summary, who in cases.items():
+        assert personnel_subject(summary, PEOPLE) == who, summary
+
+
+def test_인사가_아닌_말은_인사_사건이_아니다():
+    assert personnel_subject("이재명 원전 재가동 지시", PEOPLE) is None
+    assert personnel_subject("청와대 \"한준호 문자 상대, 관계자 아니다\"", PEOPLE) is None
+    assert personnel_subject("배현진, 박진영 국감 증인 채택 예고", PEOPLE) is None
+
+
+def _ev(i, summary, day, actor=None, month=12):
+    e = {"id": f"p{i:03d}", "summary": summary,
+         "first_reported_at": f"2026-{month:02d}-{day:02d}T00:00:00Z"}
+    if actor:
+        e["actor_name"] = actor
+    return e
+
+
+def test_한_지명자의_인사_사건은_한_사안이_된다():
+    events = [
+        _ev(1, "배현진, 박진영 국감 증인 채택 예고", 25, "배현진", month=9),
+        _ev(2, "국감 증인 채택 후 기금 납입 약속받고 철회", 9, "윤준병", month=11),
+        _ev(3, "한준호 후보자 청문보고서 민주당 주도 채택", 14, "한준호"),
+        _ev(4, "행안위, 한준호 청문보고서 적격·부적격 병기 채택", 14, "김영진"),
+        _ev(5, "이 대통령, 한준호·강유정 임명 재가", 14, "이재명"),
+        _ev(6, "청와대 \"한준호 문자 상대, 관계자 아니다\"", 7, "한준호"),
+        _ev(7, "이 대통령, 불법 부동산 투기 전담기구 설치 방침", 12, "이재명"),
+        _ev(8, "李 대통령, 부동산 불법 투기 전수조사 지시", 13, "이재명"),
+        _ev(9, "한준호 의원, 행안부 장관 내정", 23, "한준호", month=11),
+        _ev(10, "한준호 \"주파수 재할당 대가 기준 불투명\"", 28, "한준호", month=10),
+    ]
+    groups = dict(group_events(events, PEOPLE))
+    assert "한준호" in groups
+    assert {m["id"] for m in groups["한준호"]} == {"p003", "p004", "p005", "p006", "p009"}
+    for label, members in groups.items():
+        if label != "한준호":
+            assert not ({m["id"] for m in members} & {"p003", "p004", "p005", "p006"})
+
+
+def test_몇_해_뒤_다른_지명은_다른_사안이다():
+    events = [
+        _ev(1, "한준호 행안부 장관 후보자 지명", 1, month=1),
+        _ev(2, "한준호 후보자 청문회", 10, month=1),
+        _ev(3, "한준호 총리 후보자 지명", 1, month=11),
+        _ev(4, "한준호 총리 후보자 청문회", 9, month=11),
+    ]
+    groups = [m for label, m in group_events(events, PEOPLE) if label == "한준호"]
+    assert sorted(len(g) for g in groups) == [2, 2]
