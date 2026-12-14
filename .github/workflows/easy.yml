@@ -1,0 +1,70 @@
+name: 쉽게 보기 · 용어 풀이
+
+# 정치를 몰라도 읽히게 — 사안·기사마다 쉬운 설명(easy_explain.py)과 공용 용어 사전(glossary_terms).
+# 매시간: 흐름이 바뀐 사안 다시 쓰기 → 새 기사 쉬운 설명 → 새로 나온 어려운 말 사전에 넣기.
+# 이미 쓴 것은 건드리지 않으므로 한 번 도는 데 드는 비용은 작다 (Haiku 5.5, 사전만 Sonnet 5.5).
+on:
+  schedule:
+    - cron: '40 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "hourly: 매시간 일 / eval: 모델 비교·독자 시험 / glossary-seed / stories-preview / stories-all / articles-backfill"
+        type: choice
+        options: [hourly, eval, glossary-seed, stories-preview, stories-all, articles-backfill]
+        default: hourly
+      slugs:
+        description: "eval · stories-preview 에서 쓸 사안 slug (쉼표)"
+        type: string
+        default: ""
+      limit:
+        description: "articles-backfill 에서 몇 건까지 (0 = 전부)"
+        type: string
+        default: "0"
+
+concurrency:
+  group: easy
+  cancel-in-progress: false
+
+jobs:
+  easy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # 입력을 run 에 바로 끼우지 않는다 (셸 주입)
+      MODE: ${{ inputs.mode || 'hourly' }}
+      SLUGS: ${{ inputs.slugs }}
+      LIMIT: ${{ inputs.limit || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_easy_explain.py
+      - name: 실행
+        run: |
+          case "$MODE" in
+            hourly)
+              python easy_explain.py --stories --stale --apply --limit 12
+              python easy_explain.py --articles --missing --days 3 --apply --limit 400 --workers 6
+              python easy_explain.py --glossary --pending --apply --limit 60 ;;
+            eval)
+              python easy_explain.py --glossary --seed --apply
+              python easy_explain.py --eval --slug "$SLUGS"
+              python easy_explain.py --articles --in-stories --limit 15 ;;
+            glossary-seed)     python easy_explain.py --glossary --seed --apply ;;
+            stories-preview)   python easy_explain.py --stories --slug "$SLUGS" ;;
+            stories-all)
+              python easy_explain.py --stories --apply --workers 4
+              python easy_explain.py --glossary --pending --apply --limit 200 ;;
+            articles-backfill)
+              python easy_explain.py --articles --in-stories --missing --apply --workers 8 --limit "$LIMIT"
+              python easy_explain.py --articles --missing --apply --workers 8 --limit "$LIMIT"
+              python easy_explain.py --glossary --pending --apply --limit 300 ;;
+            *) echo "unknown mode $MODE"; exit 1 ;;
+          esac
