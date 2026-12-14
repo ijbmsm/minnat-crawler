@@ -1,5 +1,5 @@
 """사안 원고를 다시 쓸 때 기사 연결이 장에서 떨어지지 않는지."""
-from storyline_builder import _relink_articles, _replace_chapters, article_rows
+from storyline_builder import _relink_articles, _replace_chapters, _upsert_story, article_rows
 
 
 class _Q:
@@ -15,6 +15,9 @@ class _Q:
     def insert(self, payload):
         self.op, self.payload = "insert", payload; return self
 
+    def update(self, payload):
+        self.op, self.payload = "update", payload; return self
+
     def eq(self, k, v):
         self.filters[k] = v; return self
 
@@ -28,6 +31,10 @@ class _Q:
                     if a.get("chapter_id") in gone:
                         a["chapter_id"] = None          # ON DELETE SET NULL
             self.db[self.table] = [r for r in rows if r not in match]
+            return type("R", (), {"data": match})
+        if self.op == "update":
+            for r in match:
+                r.update(self.payload)
             return type("R", (), {"data": match})
         if self.op == "insert":
             row = dict(self.payload)
@@ -87,3 +94,18 @@ def test_장_수가_다르면_다시_붙이지_않는다():
 def test_같은_기사는_한_번만():
     ch = {"position": 1, "when": "x", "events": [{"id": "a1", "published_at": "d"}, {"id": "a1", "published_at": "d"}]}
     assert len(article_rows("s", "c", ch)) == 1
+
+
+def test_다른_실행이_먼저_만든_묶음은_새로_넣지_않는다():
+    c = FakeClient()
+    c.db["storylines"] = [{"id": "s9", "group_key": "g1", "hidden": False, "title": "옛"}]
+    sid = _upsert_story(c, None, {"group_key": "g1", "title": "새", "hidden": False})
+    assert sid == "s9"
+    assert len(c.db["storylines"]) == 1 and c.db["storylines"][0]["title"] == "새"
+
+
+def test_없는_묶음은_새로_넣는다():
+    c = FakeClient()
+    c.db["storylines"] = [{"id": "s9", "group_key": "g1", "hidden": True}]
+    _upsert_story(c, None, {"group_key": "g1", "title": "새", "hidden": False})
+    assert len(c.db["storylines"]) == 2

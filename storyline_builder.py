@@ -555,6 +555,13 @@ def _first_date(events: list[dict]) -> str | None:
 def _upsert_story(client, existing: dict | None, payload: dict) -> str:
     # authored_at 은 예전에 "now()" 문자열이라 걸러 버렸다 — 그래서 늘 비어 있었고
     # '원고가 언제 쓰였나'를 알 수 없었다. 이제 ISO 시각을 넣는다.
+    if not existing and payload.get("group_key"):
+        # 대량 다시 쓰기(split-events)는 정기 수집과 따로 돈다. 그사이 다른 실행이
+        # 같은 묶음을 먼저 만들었으면 새로 넣지 않고 그 행을 갱신한다 — 중복 사안 방지
+        found = (client.table("storylines").select("id").eq("group_key", payload["group_key"])
+                 .eq("hidden", False).execute().data)
+        if found:
+            existing = found[0]
     if existing:
         client.table("storylines").update(payload).eq("id", existing["id"]).execute()
         return existing["id"]
