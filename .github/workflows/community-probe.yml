@@ -1,0 +1,19 @@
+name: 커뮤니티 반응 점검
+
+on:
+  push:
+    branches: [claude/community-reactions]
+    paths: [community_probe.py, .github/workflows/community-probe.yml]
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install httpx==0.28.1
+      - run: python community_probe.py
