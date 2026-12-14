@@ -53,7 +53,7 @@ from html import unescape
 
 KST = timezone(timedelta(hours=9))
 UA = "Mozilla/5.0 (compatible; minnat-radar/0.1; +https://drinkplace.kr/about)"
-VERSION = 1
+VERSION = 2   # 2: 기사형(최신 전개 먼저 · 발언 인용 · 배경) + 독자 질문
 
 # ── 문턱 ─────────────────────────────────────────────────────────────────────
 WINDOW_HOURS = 6              # 감지에 쓰는 최근 신호
@@ -425,47 +425,68 @@ def clean_judgement(raw: dict, n: int) -> dict | None:
 
 # ── 설명 (Sonnet) 과 확인 (Haiku) ────────────────────────────────────────────
 
-EXPLAIN_SYSTEM = """너는 한국 뉴스 해설 기자다. 지금 갑자기 화제가 된 일 하나에 대한 기사 목록(번호·보도 시각·매체·제목·요약)을 받아,
-처음 보는 사람이 30초 안에 "무슨 일이고, 왜 이렇게 떠들썩하고, 다음은 뭔지" 알 수 있게 정리한다.
+EXPLAIN_SYSTEM = """너는 한국 신문 기자다. 지금 갑자기 화제가 된 일 하나에 대한 기사 목록(번호·보도 시각·매체·제목·요약)을 받아,
+처음 보는 사람이 한 번 읽고 "아, 이런 일이 있었구나" 하고 바로 알 수 있는 짧은 기사로 다시 쓴다.
+기사는 위에서 아래로 한 흐름으로 읽힌다: 지금 무슨 일 → 누가 뭐라고 했나 → 어떻게 여기까지 왔나 → 다음.
 
 ## 칸
-- headline: 무슨 일인지 한 줄, 30자 안팎. 중립. 평가어·자극적 표현 없이.
-- summary: 공유 카드에 들어갈 한 문장, 60자 안팎.
-- what: 무슨 일인지 1~3문장.
-- why: 어떻게 시작됐고 왜 화제가 됐는지 1~3문장. 처음 보도·발표·발언이 무엇이었는지, 그것이 왜 반응을 불렀는지(기사에 나온 이유만).
+- headline: 지금 가장 새로운 전개를 한 줄로, 30자 안팎. 중립. 평가어·자극적 표현 없이.
+- summary: 공유 카드에 들어갈 한 문장, 60자 안팎. headline 과 같은 일.
+- what: 첫 문단 2~3문장. headline 이 말하는 '가장 새로운 전개'를 먼저 쓴다(누가·언제·어디서·무엇을).
+  배경을 첫 문단에 먼저 쓰지 않는다. 예: 제목이 어떤 사람의 발언이면 첫 문장은 그 발언이다.
+  둘째·셋째 문장은 그 전개가 왜 눈길을 끄는지 기사에 나온 만큼만(앞선 화제를 한 문장으로 잇는 정도).
+- quotes: 핵심 발언 0~2개. 기사 제목·요약에 큰따옴표로 실린 말을 글자 그대로 옮긴다(띄어쓰기·말줄임 포함, 고치지 않는다).
+  speaker 는 말한 사람(기사에 나온 이름·직함), context 는 어디서 한 말인지 짧게(기사에 나온 것만, 없으면 빈 칸).
+  일반인의 말, 피해자의 말은 넣지 않는다. 기사에 따옴표로 실린 말이 없으면 비운다.
+- why: 배경과 경과 2~4문장. 처음 일이 어떻게 시작됐고 어떻게 커졌는지 오래된 일부터 순서대로.
+  첫 문단과 같은 말을 되풀이하지 않는다.
 - trail: 시작부터 지금까지 흐름이 바뀐 순간 2~6개. ref 는 그 순간을 가장 먼저 보도한 기사 번호. 시간 순서.
 - next: 기사에 나온 앞으로의 일정·절차·예고만 0~2문장. 기사에 없으면 비운다. 추측 금지.
 - unclear: 아직 확인되지 않았거나 기사끼리 말이 다른 점 0~2개. 없으면 비운다.
+- question: 다 읽은 독자에게 의견을 묻는 질문 하나와 고를 보기 2~3개.
+  기사에 나온 실제 쟁점(엇갈리는 시각·논쟁)을 묻는다. 어느 쪽으로도 기울지 않게, 보기는 서로 대칭으로 짧게(15자 안팎).
+  사람의 인격·외모·사생활을 평가하게 하거나, 사망·재난·범죄 피해·질병을 다루는 일이면 text 를 빈 칸, choices 를 빈 배열로 둔다.
 
 ## 근거
-- 모든 문장에 cites(근거 기사 번호)를 단다. 그 기사 제목·요약에 실제로 있는 내용만 쓴다.
+- what·why·next 의 모든 문장, quotes 의 모든 인용에 cites(근거 기사 번호)를 단다. 그 기사 제목·요약에 실제로 있는 내용만 쓴다.
 - 여러 기사가 같은 말을 하면 번호를 모두 단다.
 - 기사에 없는 숫자·날짜·이름·원인을 지어내지 않는다. 날짜는 기사에 나온 것만.
 - 주장은 누구의 주장인지 밝힌다("~라고 밝혔다", "~라는 주장이 나왔다"). 혐의는 혐의로.
 - 일반인의 이름·신상은 쓰지 않는다.
 
 ## 문장
-- 사람이 쓴 신문 문장처럼 짧고 분명하게. "충격", "경악", "역대급", "난리" 같은 말 금지.
-- "~하는 상황이다", "~로 보인다" 남발 금지.
+- 사람이 쓴 신문 문장처럼 짧고 분명하게, 문장끼리 이어지게. "충격", "경악", "역대급", "난리" 같은 말 금지.
+- "~하는 상황이다", "~로 보인다" 남발 금지. 기사 요약을 이어 붙이지 말고 다시 써라.
 """
 
 _SENT = {"type": "object", "additionalProperties": False, "required": ["text", "cites"],
          "properties": {"text": {"type": "string"}, "cites": {"type": "array", "items": {"type": "integer"}}}}
 EXPLAIN_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["headline", "summary", "what", "why", "trail", "next", "unclear"],
+    "required": ["headline", "summary", "what", "quotes", "why", "trail", "next", "unclear", "question"],
     "properties": {
         "headline": {"type": "string"},
         "summary": {"type": "string"},
         "what": {"type": "array", "items": _SENT},
+        "quotes": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                               "required": ["speaker", "quote", "context", "cites"],
+                                               "properties": {"speaker": {"type": "string"}, "quote": {"type": "string"},
+                                                              "context": {"type": "string"},
+                                                              "cites": {"type": "array", "items": {"type": "integer"}}}}},
         "why": {"type": "array", "items": _SENT},
         "trail": {"type": "array", "items": {"type": "object", "additionalProperties": False,
                                               "required": ["ref", "text"],
                                               "properties": {"ref": {"type": "integer"}, "text": {"type": "string"}}}},
         "next": {"type": "array", "items": _SENT},
         "unclear": {"type": "array", "items": {"type": "string"}},
+        "question": {"type": "object", "additionalProperties": False, "required": ["text", "choices"],
+                     "properties": {"text": {"type": "string"},
+                                    "choices": {"type": "array", "items": {"type": "string"}}}},
     },
 }
+
+# 질문·투표를 붙이지 않는 갈래 — 다친 사람·죽은 사람이 있을 수 있다
+NO_QUESTION_SECTIONS = {"재난·사고"}
 
 VERIFY_SYSTEM = """너는 팩트체커다. 문장마다 함께 준 근거 기사(제목·요약)가 그 문장을 뒷받침하는지 판정한다.
 - yes: 근거 기사에 그 내용이 분명히 있다.
@@ -511,6 +532,40 @@ def article_lines(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
+def _flat(t: str) -> str:
+    """인용 대조용 — 띄어쓰기·따옴표·문장부호 차이는 무시한다."""
+    return re.sub(r"[\s\"'“”‘’`.,·…~!?()\[\]-]", "", unescape(t or ""))
+
+
+def check_quote(q: dict, rows: list[dict]) -> dict | None:
+    """인용은 근거 기사 제목·요약에 글자 그대로 있어야 하고, 말한 사람 이름도 그 기사에 있어야 한다."""
+    n = len(rows)
+    quote = re.sub(r"\s+", " ", (q.get("quote") or "")).strip().strip("\"“”'‘’ ")
+    speaker = re.sub(r"\s+", " ", (q.get("speaker") or "")).strip()
+    cites = sorted({c for c in q.get("cites") or [] if isinstance(c, int) and 1 <= c <= n})
+    if len(_flat(quote)) < 6 or not speaker or not cites or _BAD_WORDS.search(quote):
+        return None
+    hits = [c for c in cites if _flat(quote) in _flat(rows[c - 1]["title"] + " " + (rows[c - 1].get("summary") or ""))]
+    if not hits:
+        return None
+    name = speaker.split()[0]
+    if not any(name in rows[c - 1]["title"] + (rows[c - 1].get("summary") or "") for c in hits):
+        return None
+    return {"speaker": speaker[:40], "quote": quote[:220], "context": (q.get("context") or "").strip()[:60],
+            "cites": hits, "outlets": len({rows[c - 1].get("outlet") for c in hits})}
+
+
+def clean_question(q: dict | None, section: str | None = None) -> dict | None:
+    if not isinstance(q, dict) or section in NO_QUESTION_SECTIONS:
+        return None
+    text = re.sub(r"\s+", " ", (q.get("text") or "")).strip()
+    choices = [re.sub(r"\s+", " ", c).strip()[:30] for c in (q.get("choices") or []) if isinstance(c, str) and c.strip()]
+    choices = list(dict.fromkeys(choices))[:3]
+    if not (8 <= len(text) <= 80) or len(choices) < 2 or _BAD_WORDS.search(text + " ".join(choices)):
+        return None
+    return {"text": text, "choices": choices}
+
+
 def validate_explain(raw: dict, rows: list[dict]) -> tuple[dict | None, list[str]]:
     """번호·날짜·표현을 기계로 먼저 거른다. 걸린 문장은 버리고 이유를 남긴다."""
     from storyline_flow import allowed_dates, ungrounded_text_dates
@@ -540,7 +595,7 @@ def validate_explain(raw: dict, rows: list[dict]) -> tuple[dict | None, list[str
 
     out: dict = {"headline": re.sub(r"[\"“”]", "", (raw.get("headline") or "")).strip()[:60],
                  "summary": (raw.get("summary") or "").strip()[:120]}
-    for key, cap in (("what", 3), ("why", 3), ("next", 2)):
+    for key, cap in (("what", 3), ("why", 4), ("next", 2)):
         out[key] = [s for s in (keep(x, key) for x in (raw.get(key) or [])[:cap]) if s]
     trail = []
     for t in (raw.get("trail") or [])[:6]:
@@ -553,6 +608,15 @@ def validate_explain(raw: dict, rows: list[dict]) -> tuple[dict | None, list[str
             trail.append({"ref": ref, "text": text[:200], "at": rows[ref - 1]["published_at"]})
     out["trail"] = sorted(trail, key=lambda x: x["at"])
     out["unclear"] = [u.strip()[:200] for u in (raw.get("unclear") or [])[:2] if isinstance(u, str) and u.strip()]
+    quotes = []
+    for q in (raw.get("quotes") or [])[:3]:
+        cq = check_quote(q, rows) if isinstance(q, dict) else None
+        if cq:
+            quotes.append(cq)
+        else:
+            problems.append("quotes: 기사에 그대로 없는 인용")
+    out["quotes"] = quotes[:2]
+    out["question"] = clean_question(raw.get("question"))
     if not out["headline"] or _BAD_WORDS.search(out["headline"]) or not out["what"]:
         return None, problems + ["제목 또는 무슨 일 없음"]
     return out, problems
@@ -658,10 +722,14 @@ def judge(titles: list[str]) -> dict | None:
     return clean_judgement(raw, min(len(titles), 60)) if raw else None
 
 
-def explain(title: str, articles: list[dict]) -> tuple[dict | None, list[dict], dict]:
+def explain(title: str, articles: list[dict], section: str | None = None,
+            old: dict | None = None) -> tuple[dict | None, list[dict], dict]:
     from model_caps import FAST_MODEL, QUALITY_MODEL
     rows = pick_articles(articles)
-    prompt = f"화제: {title}\n지금(한국 시각): {_now().astimezone(KST).strftime('%Y-%m-%d %H:%M')}\n\n기사 {len(rows)}건\n{article_lines(rows)}"
+    newest = [i for i, a in enumerate(rows, 1)][-6:]
+    prompt = (f"화제: {title}\n지금(한국 시각): {_now().astimezone(KST).strftime('%Y-%m-%d %H:%M')}\n"
+              f"가장 최근 보도: {', '.join(f'[{i}]' for i in newest)} — 첫 문단은 이 보도들이 전하는 새 전개부터.\n\n"
+              f"기사 {len(rows)}건 (오래된 순)\n{article_lines(rows)}")
     raw = _ask(QUALITY_MODEL, EXPLAIN_SYSTEM, prompt, EXPLAIN_SCHEMA, 6000, think=True)
     ex, problems = validate_explain(raw, rows) if raw else (None, ["호출 실패"])
     info = {"problems": problems[:8]}
@@ -677,6 +745,8 @@ def explain(title: str, articles: list[dict]) -> tuple[dict | None, list[dict], 
     ex, kept, dropped = apply_verdicts(ex, verdicts)
     if not ex["summary"] and ex["what"]:
         ex["summary"] = ex["what"][0]["text"][:120]
+    # 투표가 쌓인 질문은 다시 써도 바꾸지 않는다(보기가 바뀌면 표가 엉킨다)
+    ex["question"] = (old or {}).get("question") or (ex.get("question") if section not in NO_QUESTION_SECTIONS else None)
     ex["checked"] = {"kept": kept, "dropped": dropped}
     ex["model"] = QUALITY_MODEL
     ex["version"] = VERSION
@@ -817,9 +887,11 @@ def save_signals(client, rows: list[dict]) -> None:
 def load_signals(client, hours: int) -> list[dict]:
     from db import fetch_all
     since = _iso(_now() - timedelta(hours=hours))
-    return fetch_all(lambda a, b: client.table("radar_signals")
+    rows = fetch_all(lambda a, b: client.table("radar_signals")
                      .select("source, kind, title, url, metric, ai_ok, published_at, seen_at")
                      .gte("seen_at", since).order("id").range(a, b).execute().data)
+    # 더 이상 읽지 않는 게시판(예전에 받아 둔 것)은 감지·표시에 쓰지 않는다
+    return [r for r in rows if r["kind"] != "community" or r["source"].split(":", 1)[-1] in BOARDS]
 
 
 def active_issues(client) -> list[dict]:
@@ -864,6 +936,8 @@ def needs_explain(issue: dict, n_articles: int, now: datetime, budget_left: int)
     if budget_left <= 0:
         return False
     if not issue.get("explain"):
+        return True
+    if (issue["explain"].get("version") or 1) < VERSION:
         return True
     last = _dt(issue.get("explained_at"))
     prev_n = (issue.get("signals") or {}).get("explained_articles") or 0
@@ -966,7 +1040,7 @@ def run(apply: bool) -> int:
             print(f"  [radar] 근거 부족 ({ev['articles']}건 {ev['outlets']}곳): {issue['title']}")
             counts["held"] += 1
         elif needs_explain(issue, ev["articles"], now, budget):
-            ex, rows, info = explain(issue["title"], arts)
+            ex, rows, info = explain(issue["title"], arts, issue.get("section"), issue.get("explain"))
             budget -= 1
             counts["explained"] += 1
             if ex:
@@ -1054,15 +1128,32 @@ def probe() -> int:
     return 0
 
 
+def preview(slug: str) -> int:
+    client = _client()
+    issue = (client.table("radar_issues").select("*").eq("slug", slug).limit(1).execute().data or [None])[0]
+    if not issue:
+        print("없음")
+        return 1
+    arts = search_articles(issue["query"], issue["anchors"], _now())
+    ex, rows, info = explain(issue["title"], arts, issue.get("section"), None)
+    print(json.dumps({"explain": ex, "problems": info["problems"]}, ensure_ascii=False, indent=1))
+    print(f"[radar] 비용 ${cost_usd()}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("probe")
     r = sub.add_parser("run")
     r.add_argument("--apply", action="store_true")
+    pv = sub.add_parser("preview", help="이슈 하나를 지금 규칙으로 다시 써서 출력만 한다")
+    pv.add_argument("slug")
     args = ap.parse_args()
     if args.cmd == "probe":
         return probe()
+    if args.cmd == "preview":
+        return preview(args.slug)
     return run(args.apply)
 
 
