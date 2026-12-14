@@ -50,8 +50,8 @@ VERSION = 1
 MAX_INPUT_ARTICLES = 140
 PER_DAY_ACTOR = 3
 MAX_BEATS = 40
-_MAX_TOKENS = 12000
-_MAX_TOKENS_RETRY = 24000
+_MAX_TOKENS = 16000
+_MAX_TOKENS_RETRY = 32000
 
 KINDS = ["사건", "발언", "절차", "반응"]
 PARTIES = [
@@ -272,13 +272,22 @@ def _squash(s: str) -> str:
     return re.sub(r"\s+", "", s or "")
 
 
+# 기사에 이름 그대로 안 나와도 되는 일반 주체 — "정부" 가 "산업통상부" 로만 나오는 식
+GENERIC_WHO = {"정부", "국회", "여야", "여당", "야당", "대통령실", "청와대", "검찰", "경찰", "법원", "국회 본회의"}
+
+
 def who_grounded(who: str, cited: list[dict]) -> bool:
     """'누가' 가 근거 기사에 나오는가. '국민의힘 의원들' 같은 꾸밈은 첫 낱말로 본다."""
     who = (who or "").strip()
     if not who:
         return False
+    if who in GENERIC_WHO:
+        return True
     blob = _squash(_source_blob(cited))
     if _squash(who) in blob:
+        return True
+    # "산업통상부·농림축산식품부" — 하나하나 본다
+    if "·" in who and all(_squash(p) in blob for p in who.split("·") if p.strip()):
         return True
     head = who.split()[0]
     # 흔한 약칭
@@ -315,8 +324,11 @@ def validate(raw: dict, rows: list[dict], positions: dict[str, str] | None = Non
     wrong_titles = _title_checker(positions)
 
     off = [s for s in (raw.get("off_topic") or []) if s in by_sid]
-    if len(off) > len(rows) * 0.6:
-        problems.append(f"상관없는 기사로 {len(off)}/{len(rows)}건을 골랐다 — 너무 많다")
+    # 큰 사안은 실제로 대부분이 딴 얘기일 수 있다 (CPTPP 사안 330건은 시정연설·예산·외교가
+    # 한데 묶여 있었고 모델이 130건 중 112건을 상관없다고 봤다). 그래서 비율로 막지 않고,
+    # 남는 기사가 너무 적을 때만 믿지 않는다
+    if len(rows) - len(off) < 3:
+        problems.append(f"상관없는 기사로 {len(off)}/{len(rows)}건을 골랐다 — 남는 기사가 없다")
         off = []
     off_set = set(off)
 
@@ -435,7 +447,7 @@ def _title_checker(positions):
 
 def is_usable(flow: dict, problems: list[str], proposed: int) -> bool:
     """버릴 원고인가. 요약 문제(날짜·직함·빈칸)는 치명적, 줄 단위 문제는 남은 줄로 판단."""
-    fatal = [p for p in problems if p.startswith("요약") or p.startswith("상관없는")]
+    fatal = [p for p in problems if p.startswith("요약")]
     if fatal:
         return False
     kept = len(flow["beats"])
@@ -458,14 +470,17 @@ def _get_client():
 
 
 def _request(model: str, prompt: str, max_tokens: int):
+    """스트리밍으로 받는다. 한도가 크면 SDK 가 비스트리밍 호출을 거절한다
+    (2026-12-14 DMZ 사안: 24000 재시도가 "Streaming is required" 로 실패)."""
     from model_caps import json_output
-    return _get_client().messages.create(
+    with _get_client().messages.stream(
         model=model,
         max_tokens=max_tokens,
         system=SYSTEM,
         messages=[{"role": "user", "content": prompt}],
         output_config=json_output(OUTPUT_SCHEMA),
-    )
+    ) as stream:
+        return stream.get_final_message()
 
 
 def _call(prompt: str) -> dict | None:

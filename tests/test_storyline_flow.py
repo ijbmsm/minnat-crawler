@@ -152,7 +152,15 @@ class TestValidate:
         flow, problems = validate(raw, rs)
         assert not is_usable(flow, problems, 3)
 
-    def test_딴얘기가_너무_많으면_무시한다(self):
+    def test_정부는_일반_주체로_받는다(self):
+        assert who_grounded("정부", rows()[:1])
+
+    def test_가운뎃점으로_이은_기관은_하나씩_본다(self):
+        rs = rows()
+        assert who_grounded("국방부·국민의힘", rs)
+        assert not who_grounded("국방부·외교부", rs)
+
+    def test_딴얘기가_전부면_무시한다(self):
         rs = rows()
         raw = good_raw(rs)
         raw["off_topic"] = [r["_sid"] for r in rs]
