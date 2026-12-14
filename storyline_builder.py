@@ -19,8 +19,10 @@ import hashlib
 import re
 import sys
 import unicodedata
+from datetime import datetime, timedelta, timezone
 
 from db import fetch_all, get_client, get_politicians, load_politician_positions
+from decisive import is_decisive
 from storyline_author import author
 from storyline_discover import group_events, group_keywords
 from storyline_flow import has_flow_column, write_flow
@@ -30,6 +32,18 @@ from storyline_shape import (
 
 # 사안 slug 후보를 만들 때 쓰는 로마자 표기 (한글 slug 는 URL 에서 깨진다)
 SLUG_FALLBACK = "story"
+
+# ── 구성이 그대로여도 원고를 다시 쓰는 경우 ──
+# 2026-12-14: 한준호 장관 임명안이 재가됐는데 사안 제목이 '후보자', 요지가 '청문보고서
+# 채택은 아직' 그대로였다. 지문이 **사건** 구성이라, 새 기사가 이미 있는 사건에 붙으면
+# 지문이 안 바뀌고 원고도 안 바뀌었다. 기사 연결도 안 바뀌어 새 기사가 화면에 안 나왔다.
+#   - 확정 소식(재가·가결·선고·사퇴…)이 원고 뒤에 들어왔으면 다시 쓴다.
+#   - 확정 소식이 없어도 새 기사가 많이 쌓였고 원고가 하루 넘게 묵었으면 다시 쓴다.
+#   - 둘 다 아니면 원고는 두고 기사 연결만 새로 붙인다(LLM 없음).
+# 실행당 상한을 둔다. 3시간마다 사안 전부를 다시 쓰던 옛 비용으로 돌아가지 않게.
+REFRESH_CAP = 12
+GROWTH_MIN_NEW = 5
+GROWTH_MIN_AGE = timedelta(hours=24)
 
 
 def make_slug(label: str, seed: str) -> str:
@@ -106,7 +120,7 @@ def _load_existing(client) -> tuple[dict, bool]:
     """
     try:
         rows = fetch_all(lambda a, b: client.table("storylines").select(
-            "id, slug, authored_at, fingerprint, group_key, hidden").order("id").range(a, b).execute().data)
+            "id, slug, authored_at, updated_at, fingerprint, group_key, hidden").order("id").range(a, b).execute().data)
         # group_key 가 아직 안 채워진 기존 행은 slug 로 남겨둔다 (한 번 돌면 채워진다)
         idx = {}
         for r in rows:
@@ -162,7 +176,7 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
     # 033 미적용이면 흐름을 쓰지 않는다 (없는 컬럼에 쓰면 사안 저장이 통째로 실패한다)
     _has_flow = apply and has_flow_column(client)
 
-    made = skipped = failed = migrated = relinked = 0
+    made = skipped = failed = migrated = relinked = refreshed = 0
     used_slugs: set[str] = set()
     for label, members in groups:
         # 장은 **기사 단위**로 자른다.
@@ -215,10 +229,19 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
             if prior.get("hidden"):
                 # 묶음이 돌아왔다 — 고아로 내렸던 사안을 다시 올린다
                 client.table("storylines").update({"hidden": False}).eq("id", prior["id"]).execute()
-            if relink and _relink_articles(client, prior["id"], chapters):
-                relinked += 1
-            skipped += 1
-            continue
+            why = refresh_reason(prior, articles)
+            if not why and (relink or links_changed(client, prior["id"], chapters)):
+                # 새 기사가 이미 있는 사건에 붙었다 — 연결만 새로 깐다 (LLM 없음).
+                # 장 수가 달라 못 붙이면 장 경계가 바뀐 것이라 원고를 다시 써야 한다.
+                if _relink_articles(client, prior["id"], chapters):
+                    relinked += 1
+                else:
+                    why = "장 경계가 바뀜"
+            if not why or refreshed >= REFRESH_CAP:
+                skipped += 1
+                continue
+            refreshed += 1
+            print(f"  [storyline] 다시 씀 ({prior['slug']}) — {why}")
 
         draft = author(chapters, status, positions=positions)
         if not draft:
@@ -271,7 +294,7 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
             "figures": draft.get("figures") or [],
             "people": draft.get("people") or [],
             "match_keywords": group_keywords(members, events),
-            "authored_at": "now()",
+            "authored_at": datetime.now(timezone.utc).isoformat(),
             "hidden": False,
         }
         if _has_fp:
@@ -311,6 +334,8 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
         line += f" · 고아 사안 내림 {hidden_n}"
     if relinked:
         line += f" · 기사 다시 붙임 {relinked}"
+    if refreshed:
+        line += f" · 새 소식으로 다시 씀 {refreshed}"
     print(line)
     if not apply:
         print("실제로 만들려면: python storyline_builder.py --apply")
@@ -435,7 +460,9 @@ def _articles_of(client, clusters: list[dict]) -> list[dict]:
             # '혐의'로 표시된다 — 실제로 그랬다
             "institutional_stage, source_tier, verified, actor_name, camp, event_id, "
             # 사안 흐름(storyline_flow)이 '누가·어디서 보도' 를 쓴다
-            "source_name, actor_party"
+            "source_name, actor_party, "
+            # 원고 뒤에 들어온 확정 소식을 찾는다 (refresh_reason)
+            "created_at, source_title:ai_analysis->>source_title"
         ).in_("id", issue_ids[i:i + 50]).execute().data
     return out
 
@@ -447,7 +474,8 @@ def _first_date(events: list[dict]) -> str | None:
 
 
 def _upsert_story(client, existing: dict | None, payload: dict) -> str:
-    payload = {k: v for k, v in payload.items() if k != "authored_at"}
+    # authored_at 은 예전에 "now()" 문자열이라 걸러 버렸다 — 그래서 늘 비어 있었고
+    # '원고가 언제 쓰였나'를 알 수 없었다. 이제 ISO 시각을 넣는다.
     if existing:
         client.table("storylines").update(payload).eq("id", existing["id"]).execute()
         return existing["id"]
@@ -512,6 +540,45 @@ def _insert_articles(client, story_id: str, chapter_id: str, chapter: dict) -> N
         except Exception as err:
             if "duplicate" not in str(err).lower() and "unique" not in str(err).lower():
                 raise
+
+
+def _ts(value) -> datetime | None:
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def refresh_reason(prior: dict, articles: list[dict], now: datetime | None = None) -> str | None:
+    """구성이 같은 사안을 그래도 다시 써야 하는 이유. 없으면 None.
+
+    기준 시각은 원고를 쓴 때(authored_at). 예전 행은 비어 있어 updated_at 으로 대신한다.
+    """
+    since = _ts(prior.get("authored_at")) or _ts(prior.get("updated_at"))
+    if not since:
+        return None
+    now = now or datetime.now(timezone.utc)
+    new = [a for a in articles
+           if (_ts(a.get("created_at")) or _ts(a.get("published_at")) or since) > since]
+    decisive = [a for a in new if is_decisive(a.get("source_title") or a.get("title") or "")]
+    if decisive:
+        head = decisive[-1].get("source_title") or decisive[-1].get("title") or ""
+        return f"확정 소식 {len(decisive)}건 — {head[:40]}"
+    if len(new) >= GROWTH_MIN_NEW and now - since >= GROWTH_MIN_AGE:
+        return f"새 기사 {len(new)}건, 원고 {int((now - since).total_seconds() // 3600)}시간 전"
+    return None
+
+
+def links_changed(client, story_id: str, chapters: list[dict]) -> bool:
+    """화면에 붙은 기사와 지금 묶음의 기사가 다른가."""
+    want = {r["issue_id"] for ch in chapters for r in article_rows(story_id, "", ch)}
+    have = {r["issue_id"] for r in fetch_all(lambda a, b: client.table("storyline_articles")
+            .select("issue_id").eq("storyline_id", story_id).order("issue_id")
+            .range(a, b).execute().data)}
+    return want != have
 
 
 def _relink_articles(client, story_id: str, chapters: list[dict]) -> bool:
