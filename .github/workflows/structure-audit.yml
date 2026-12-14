@@ -23,13 +23,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'measure = 재기만 · apply = 고치기까지'
+        description: 'measure = 재기만 · apply = 고치기까지 · stories = 사안에 붙은 엉뚱한 기사만 내리기'
         type: choice
-        options: [measure, apply, backfill]
+        options: [measure, apply, backfill, stories]
         default: measure
 
 concurrency:
-  group: structure-audit-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  # 사안 기사만 보는 실행은 storyline 표만 건드리니 다른 점검을 기다리지 않는다
+  group: structure-audit-${{ github.event_name == 'pull_request' && github.ref || (inputs.mode == 'stories' && 'stories' || 'main') }}
   cancel-in-progress: false
 
 jobs:
@@ -81,14 +82,14 @@ jobs:
           set -e
           args=""
           case "$EVENT" in
-            workflow_run) args="--llm --apply --source crawl" ;;
-            schedule) args="--llm --bundles-llm --apply --source daily" ;;
-            workflow_dispatch) if [ "$MODE" = "apply" ]; then args="--llm --bundles-llm --apply --source manual"; else args="--bundles-llm"; fi ;;
-            pull_request) args="--bundles-llm" ;;
+            workflow_run) args="--llm --apply --source crawl --stories-days 0.25 --stories-new-only" ;;
+            schedule) args="--llm --bundles-llm --apply --source daily --stories-days 2" ;;
+            workflow_dispatch) if [ "$MODE" = "stories" ]; then args="--stories-only --apply --source manual --stories-days 60"; elif [ "$MODE" = "apply" ]; then args="--llm --bundles-llm --apply --source manual --stories-days 60"; else args="--bundles-llm --stories-days 2"; fi ;;
+            pull_request) args="--bundles-llm --stories-days 1" ;;
           esac
           python structure_audit.py $args | tee audit.log
       - name: 사이트가 보여 주는 연결 채점
-        if: ${{ github.event_name != 'workflow_run' && inputs.mode != 'backfill' }}
+        if: ${{ github.event_name != 'workflow_run' && inputs.mode != 'backfill' && inputs.mode != 'stories' }}
         run: |
           SITE_DIR="$GITHUB_WORKSPACE/site" node --experimental-strip-types tools/flow_dump.mjs 25 > flow.json
           echo "SHOWN_BEGIN"
