@@ -113,3 +113,35 @@ def test_schema_is_strict():
     item = rj.OUTPUT_SCHEMA["properties"]["links"]["items"]
     assert item["additionalProperties"] is False
     assert set(item["required"]) == set(item["properties"])
+
+
+def test_same_report_is_not_linked_but_said_same():
+    from relation_judge import accept, row_of
+    a = {"id": "a", "title": "대통령, 순방 중 장관 임명 재가", "summary": "", "published_at": "2026-12-14T01:00:00Z"}
+    b = {"id": "b", "title": "청문보고서 채택 4시간 만에 장관 임명", "summary": "", "published_at": "2026-12-14T02:00:00Z"}
+    j = {"relation": "same", "confidence": "high", "anchor_quote": "임명 재가", "other_quote": "장관 임명", "why": "같은 임명 보도"}
+    kind, why = accept(a, b, j)
+    assert kind == "none" and why == "같은 일 다른 보도"
+    row = row_of(a, {"item": b, "kind": kind, "raw": j, "dropped": why})
+    assert row["said"] == "same" and row["kind"] == "none" and row["anchor_quote"] is None
+
+
+def test_run_shown_asks_each_rule_pair_once(tmp_path):
+    a = {"id": "a", "title": "A", "summary": "", "actor_name": "x", "published_at": "2026-12-10T00:00:00Z"}
+    b = {**a, "id": "b", "published_at": "2026-12-09T00:00:00Z"}
+    c = {**a, "id": "c", "published_at": "2026-12-11T00:00:00Z"}
+    pages = [
+        {"issue": a, "links": [{"kind": "earlier", "src": "rule", "item": b}, {"kind": "later", "src": "judged", "item": c}]},
+        {"issue": b, "links": [{"kind": "later", "src": "rule", "item": a}]},
+    ]
+    p = tmp_path / "flow.json"
+    p.write_text(json.dumps(pages))
+    asked = []
+
+    def fake(anchor, cands):
+        asked.append((anchor["id"], [x["id"] for x in cands]))
+        return [{"item": x, "kind": "other_side", "raw": {"relation": "other_side"}} for x in cands]
+
+    s = rj.run_shown(str(p), apply=False, workers=1, judge_fn=fake)
+    assert asked == [("a", ["b"])]          # 판정 연결은 묻지 않고, 반대쪽 페이지에서 같은 쌍을 다시 묻지 않는다
+    assert s["linked"]["other_side"] == 1 and s["moved_slot"] == 1

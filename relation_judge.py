@@ -15,6 +15,9 @@
   2. 확신(confidence)이 low 면 잇지 않는다 (high·medium 만 잇는다).
   3. 날짜 방향이 맞아야 한다. "앞선 원인" 인데 날짜가 뒤면 버린다.
 
+같은 일을 다룬 다른 매체 기사는 same 으로 따로 답하게 한다 (2026-12-14: 판정 연결 165개 중 48개가
+같은 날 같은 일 보도를 앞뒤·반론으로 이은 것이었다 — 고르는 칸에 '같은 일'이 없었기 때문이다).
+
 판정 결과는 `issue_relations` 에 쌓는다(minnat `supabase/032-issue-relations.sql`).
 잇지 않기로 한 쌍도 kind='none' 으로 남긴다 — 다음 실행에서 같은 쌍을 다시 묻지 않는다.
 
@@ -44,6 +47,10 @@ MIN_QUOTE = 4             # 인용이 이보다 짧으면 근거로 치지 않�
 
 KINDS = ("earlier", "later", "other_side")
 
+# 판정 기준 표시 — issue_relations.model 에 붙는다. structure_audit.py 는 이 표시가 없는
+# (예전 기준으로 판정한) 이은 쌍만 다시 묻는다.
+PROMPT_TAG = "#same"
+
 # 2026-12-13 새 표본(규칙과 겹치지 않는 25개, 234쌍)에서 잰 값:
 #   high 만     → 정밀 10/10, 재현 10/25
 #   high+medium → 정밀 18/19, 재현 18/25  (틀린 1건은 '반론'과 '다음 단계'를 헷갈린 것)
@@ -54,11 +61,16 @@ ACCEPT_CONFIDENCE = ("high", "medium")
 SYSTEM = """한국 정치 기사 기록 서비스의 편집자다. 기준 기사 하나와 후보 기사 여러 개를 받는다.
 후보마다 기준 기사와 **같은 일의 앞뒤인지** 판정한다.
 
-관계는 넷 중 하나다.
+관계는 다섯 중 하나다.
+- same: 후보가 기준 기사와 **같은 일을 다룬 다른 보도**다. 같은 결정·발언·사건을 매체나 표현만 바꿔 쓴 기사.
+  예) "대통령, 순방 중 장관 임명 재가" 와 "청문보고서 채택 4시간 만에 장관 임명" — 둘 다 임명 재가 보도다.
+  같은 보도는 앞뒤도 반론도 아니다. 한쪽이 반응 몇 줄을 덧붙였어도 중심이 같은 일이면 same 이다.
 - earlier: 후보가 기준 기사가 생긴 **원인이거나 바로 앞 단계**다. 예) 발언 → (기준) 그 발언에 대한 징계.
+  같은 절차의 다른 단계는 다른 일이다. 예) 청문보고서 채택 → (기준) 임명 재가 는 earlier.
 - later: 후보가 기준 기사의 **결과이거나 다음 단계**다. 예) (기준) 고발 → 수사 결과 불송치.
 - other_side: 같은 일을 두고 **다른 사람·다른 쪽이 낸 반응·반론**이다. 예) (기준) 여당 대표 발언 → 야당 대변인 반박.
-- none: 위 셋이 아니다. 같은 사람이 같은 시기에 한 **다른 일**은 none 이다.
+  반응을 낸 사람이 기준 기사의 주인공과 같으면 other_side 가 아니다.
+- none: 위 넷이 아니다. 같은 사람이 같은 시기에 한 **다른 일**은 none 이다.
   같은 당·같은 위원회·같은 법안 이름이 우연히 나오는 것만으로는 none 이다.
 
 규칙
@@ -83,7 +95,7 @@ OUTPUT_SCHEMA = {
                 "required": ["id", "relation", "confidence", "anchor_quote", "other_quote", "why"],
                 "properties": {
                     "id": {"type": "string"},
-                    "relation": {"type": "string", "enum": ["earlier", "later", "other_side", "none"]},
+                    "relation": {"type": "string", "enum": ["same", "earlier", "later", "other_side", "none"]},
                     "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                     "anchor_quote": {"type": "string"},
                     "other_quote": {"type": "string"},
@@ -161,6 +173,9 @@ def _days_between(anchor: dict, other: dict) -> int | None:
 def accept(anchor: dict, other: dict, judged: dict) -> tuple[str, str | None]:
     """판정 하나를 받아들일지. (kind, 버린 이유) — 버리면 kind 는 'none'."""
     rel = judged.get("relation")
+    if rel == "same":
+        # 같은 일 다른 보도 — 잇지 않는다. said='same' 으로 남아 사이트가 같은 소식으로 묶는다
+        return "none", "같은 일 다른 보도"
     if rel not in KINDS:
         return "none", None
     if judged.get("confidence") not in ACCEPT_CONFIDENCE:
@@ -297,7 +312,7 @@ def row_of(anchor: dict, result: dict) -> dict:
         # 사이트는 이 쌍을 겹치는 말 규칙이 이었더라도 지운다 (게이트에서 버린 것과 구분하려고 따로 둔다)
         "said": raw.get("relation"),
         "confidence": raw.get("confidence"),
-        "model": MODEL,
+        "model": MODEL + PROMPT_TAG,
     }
 
 
@@ -434,6 +449,77 @@ def eval_holdout(path: str) -> dict:
     return result
 
 
+# ── 사이트가 보여 주는 규칙 연결 확인 ─────────────────────────────────────
+#
+# 사이트는 판정이 없는 쌍도 '겹치는 말' 규칙으로 잇는다. 2026-12-14 사이트에 실제로 뜬 연결 25쪽 236개를
+# 채점했더니 56%가 틀렸다 (같은 일 다른 보도 31%, 다른 일 12%, 자리 틀림 10%, 앞뒤 뒤바뀜 3%) — 틀린 것은
+# 거의 다 판정을 거치지 않은 규칙 연결이었다. 그래서 크롤 뒤마다 새 기사 쪽에 뜨는 규칙 연결을 이 판정에
+# 한 번씩 통과시킨다. 결과는 같은 issue_relations 에 쌓이고, 사이트는 판정이 있는 쌍은 판정을 따른다
+# (none·same 이면 지우고, 관계가 다르면 판정 쪽 자리로 옮긴다).
+
+def run_shown(path: str, apply: bool, max_pages: int = 2000, workers: int = 4, judge_fn=None) -> dict:
+    """tools/flow_dump.mjs 출력(사이트가 보여 주는 연결)에서 판정 없는 규칙 연결을 판정한다."""
+    from concurrent.futures import ThreadPoolExecutor
+    pages = json.load(open(path, encoding="utf-8"))
+    judge_fn = judge_fn or judge
+    client = None
+    if apply:
+        from db import get_client
+        client = get_client()
+        if not table_ready(client):
+            return {"skipped": "no_table"}
+    slot = {"earlier": "earlier", "later": "later", "otherSide": "other_side"}
+    jobs, seen = [], set()
+    for page in pages[:max_pages]:
+        anchor = page["issue"]
+        rule = [l for l in page.get("links") or [] if l.get("src") == "rule"]
+        shown_as = {l["item"]["id"]: slot.get(l["kind"]) for l in rule}
+        # 같은 쌍을 두 쪽 페이지에서 두 번 묻지 않는다
+        cands = []
+        for l in rule:
+            key = frozenset((anchor["id"], l["item"]["id"]))
+            if key not in seen:
+                seen.add(key)
+                cands.append(l["item"])
+        if client is not None and cands:
+            done = _judged_pairs(client, anchor["id"], [c["id"] for c in cands])
+            cands = [c for c in cands if c["id"] not in done]
+        for i in range(0, len(cands), MAX_CANDIDATES):
+            jobs.append((anchor, cands[i:i + MAX_CANDIDATES], shown_as))
+
+    def one(job):
+        anchor, chunk, shown_as = job
+        try:
+            results = judge_fn(anchor, chunk)
+        except Exception as e:  # 한 기사 실패로 전체를 멈추지 않는다
+            print(f"judge failed {anchor['id']}: {e}", file=sys.stderr)
+            return job, []
+        if results and client is not None:
+            client.table("issue_relations").upsert([row_of(anchor, r) for r in results]).execute()
+        return job, results or []
+
+    stats = {"pages": len({j[0]["id"] for j in jobs}), "asked": 0, "linked": {k: 0 for k in KINDS},
+             "same": 0, "none": 0, "gated": 0, "kept_slot": 0, "moved_slot": 0}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for (anchor, chunk, shown_as), results in ex.map(one, jobs):
+            stats["asked"] += len(chunk) if results else 0
+            for r in results:
+                said = (r.get("raw") or {}).get("relation")
+                if r["kind"] in KINDS:
+                    stats["linked"][r["kind"]] += 1
+                    if r["kind"] == shown_as.get(r["item"]["id"]):
+                        stats["kept_slot"] += 1
+                    else:
+                        stats["moved_slot"] += 1
+                elif said == "same":
+                    stats["same"] += 1
+                elif said in KINDS:
+                    stats["gated"] += 1   # 관계라고는 했지만 문턱에서 떨어짐 — 사이트는 규칙 연결을 그대로 둔다
+                else:
+                    stats["none"] += 1
+    return stats
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="사건 관계 판정 (Sonnet 5.5)")
     p.add_argument("--days", type=int, default=14)
@@ -444,7 +530,12 @@ def main(argv=None) -> int:
     p.add_argument("--n", type=int, default=25)
     p.add_argument("--seed", type=int, default=20261213)
     p.add_argument("--eval", metavar="LABELED")
+    p.add_argument("--shown", metavar="FLOW_JSON", help="tools/flow_dump.mjs 출력의 규칙 연결을 판정")
+    p.add_argument("--workers", type=int, default=4)
     a = p.parse_args(argv)
+    if a.shown:
+        print("SHOWN_JUDGE " + json.dumps(run_shown(a.shown, a.apply, workers=a.workers), ensure_ascii=False))
+        return 0
     if a.dump_holdout:
         dump_holdout(a.dump_holdout, a.exclude, a.n, a.seed)
         return 0

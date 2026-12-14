@@ -1,0 +1,995 @@
+{
+"about": "2026-12-14 사람이 직접 본 판정 연결 165개 (issue_relations 의 이은 쌍 전부, 대부분 한준호·강유정 장관 임명 무렵). label: correct=자리 맞음, same_news=같은 일을 다룬 다른 보도(앞뒤·반론 아님), unrelated=다른 일, wrong_direction=앞뒤 뒤바뀜, unsure=애매. 제목은 python structure_audit.py --show-golden 으로 DB 에서 읽어 본다.",
+"links": [
+{
+"issue_id": "6cfcd3c4-682d-4263-96a9-a72231848995",
+"related_id": "684ca944-45e3-4595-982b-1687cdf93fbd",
+"kind": "earlier",
+"label": "unrelated"
+},
+{
+"issue_id": "6cfcd3c4-682d-4263-96a9-a72231848995",
+"related_id": "fa196a19-1a3e-4d5a-b5a5-c85f4ca150bc",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "4f82bd39-92fa-4071-b834-99febc7c404d",
+"related_id": "c497d74c-368a-49e3-b36e-f10d05d4b9dc",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "7e016193-fb9a-401d-83d7-26ed78605485",
+"related_id": "cd735ff5-ea51-4268-a5a5-2e9d5793a5f9",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "3136d295-4fd8-40ca-bc57-a91966a900ef",
+"related_id": "bdf54467-6abe-4f30-8ee1-238fc3bd804e",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "e99242e6-0370-4135-944d-0a9128be5a81",
+"related_id": "bdf54467-6abe-4f30-8ee1-238fc3bd804e",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "4a678468-8e07-4986-aeea-7cb11388698c",
+"related_id": "144373f7-ef11-4f54-ac53-c4b7ae40c7ca",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "1d8b7f21-7cde-4f84-9468-802a9cd4b396",
+"related_id": "c7ab3a70-1697-4163-80a8-879831134575",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "fb7e808b-fa22-474a-a9d0-9c068491009a",
+"related_id": "d4189b02-1975-4010-a9d9-39d7083ebb77",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "fb7e808b-fa22-474a-a9d0-9c068491009a",
+"related_id": "eb3eca42-52fd-4604-960b-9023e10d5149",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "eb3eca42-52fd-4604-960b-9023e10d5149",
+"related_id": "d4189b02-1975-4010-a9d9-39d7083ebb77",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "144373f7-ef11-4f54-ac53-c4b7ae40c7ca",
+"related_id": "1f42102f-4b74-4027-812d-28c86b6093b8",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "144373f7-ef11-4f54-ac53-c4b7ae40c7ca",
+"related_id": "3af3c97a-997c-4d9d-851f-873a21c07ac0",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "144373f7-ef11-4f54-ac53-c4b7ae40c7ca",
+"related_id": "7166cbe9-e816-4c25-9812-e88a78b0b690",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "144373f7-ef11-4f54-ac53-c4b7ae40c7ca",
+"related_id": "8ca35a82-3e61-409c-8235-9d606ab5f231",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "144373f7-ef11-4f54-ac53-c4b7ae40c7ca",
+"related_id": "ab61bf1b-58e9-4389-9dc8-d052b858dc9e",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "144373f7-ef11-4f54-ac53-c4b7ae40c7ca",
+"related_id": "dce5830b-80c6-4c88-9234-76c926454594",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "9731545f-c28b-45e6-95c8-886633a18ea3",
+"related_id": "362e029d-7135-4445-83fc-35d30803c92f",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "33854c09-aad7-4d11-b814-44618b675cc6",
+"related_id": "d4189b02-1975-4010-a9d9-39d7083ebb77",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "591ef409-1f48-4c03-8031-3f9746b57b31",
+"related_id": "d4189b02-1975-4010-a9d9-39d7083ebb77",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "a0674191-015d-4e6e-843a-5f7faed4c357",
+"related_id": "a7846a99-2351-4f42-9ac5-2bb201d8d315",
+"kind": "earlier",
+"label": "unrelated"
+},
+{
+"issue_id": "d3b49d74-a3dd-4bdd-959f-151c0a9ba1c8",
+"related_id": "3136d295-4fd8-40ca-bc57-a91966a900ef",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d3b49d74-a3dd-4bdd-959f-151c0a9ba1c8",
+"related_id": "33854c09-aad7-4d11-b814-44618b675cc6",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d3b49d74-a3dd-4bdd-959f-151c0a9ba1c8",
+"related_id": "591ef409-1f48-4c03-8031-3f9746b57b31",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d3b49d74-a3dd-4bdd-959f-151c0a9ba1c8",
+"related_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d3b49d74-a3dd-4bdd-959f-151c0a9ba1c8",
+"related_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "d3b49d74-a3dd-4bdd-959f-151c0a9ba1c8",
+"related_id": "e99242e6-0370-4135-944d-0a9128be5a81",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d3b49d74-a3dd-4bdd-959f-151c0a9ba1c8",
+"related_id": "eb3eca42-52fd-4604-960b-9023e10d5149",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d3b49d74-a3dd-4bdd-959f-151c0a9ba1c8",
+"related_id": "fb7e808b-fa22-474a-a9d0-9c068491009a",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "3136d295-4fd8-40ca-bc57-a91966a900ef",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "33854c09-aad7-4d11-b814-44618b675cc6",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"kind": "later",
+"label": "correct"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "591ef409-1f48-4c03-8031-3f9746b57b31",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"kind": "later",
+"label": "correct"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"kind": "later",
+"label": "correct"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "e99242e6-0370-4135-944d-0a9128be5a81",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "eb3eca42-52fd-4604-960b-9023e10d5149",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"related_id": "fb7e808b-fa22-474a-a9d0-9c068491009a",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "47b685ae-45e6-4be0-86c6-be4fdc68bfed",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"related_id": "3136d295-4fd8-40ca-bc57-a91966a900ef",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"related_id": "33854c09-aad7-4d11-b814-44618b675cc6",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"related_id": "591ef409-1f48-4c03-8031-3f9746b57b31",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"related_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"related_id": "e99242e6-0370-4135-944d-0a9128be5a81",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"related_id": "eb3eca42-52fd-4604-960b-9023e10d5149",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"related_id": "fb7e808b-fa22-474a-a9d0-9c068491009a",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "2ded2523-a2cc-4f55-ab58-8091b1e62c31",
+"related_id": "6b89dd1b-b839-4ffb-8901-d5f33eddd2a4",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"related_id": "3136d295-4fd8-40ca-bc57-a91966a900ef",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"related_id": "33854c09-aad7-4d11-b814-44618b675cc6",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"related_id": "591ef409-1f48-4c03-8031-3f9746b57b31",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"related_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"related_id": "e99242e6-0370-4135-944d-0a9128be5a81",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"related_id": "eb3eca42-52fd-4604-960b-9023e10d5149",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"related_id": "fb7e808b-fa22-474a-a9d0-9c068491009a",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"related_id": "3136d295-4fd8-40ca-bc57-a91966a900ef",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"related_id": "33854c09-aad7-4d11-b814-44618b675cc6",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"related_id": "591ef409-1f48-4c03-8031-3f9746b57b31",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"related_id": "e99242e6-0370-4135-944d-0a9128be5a81",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"related_id": "eb3eca42-52fd-4604-960b-9023e10d5149",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "c6f551a7-8147-4e32-a248-d9128447997e",
+"related_id": "fb7e808b-fa22-474a-a9d0-9c068491009a",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "b8b3c5a4-bf94-44b7-807c-aef2a32fcb58",
+"related_id": "234ac548-a892-46d3-bf5a-a032f181fb85",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "6be7065f-ce06-4ba1-b40e-f07cbe609ced",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "95dcceee-d78f-44a3-8754-decf5494d552",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "97c61dce-0ae2-4861-8c25-b9f8defb91aa",
+"related_id": "28a3e857-b51f-44c7-b64c-6437e92e40d5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "97c61dce-0ae2-4861-8c25-b9f8defb91aa",
+"related_id": "bdf54467-6abe-4f30-8ee1-238fc3bd804e",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"related_id": "d0f76991-82fc-412b-aea9-c4f023905452",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "bb84f880-8c38-4b03-8be8-cc16e7d97d30",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "9e95dbf9-7b93-475f-8187-d8bcebcf4e42",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "58d8cc6f-16d0-4d3d-8527-85850b803456",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "c32f98c5-5a53-403d-9d84-7e7793351097",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "e3821174-ee64-47ae-b2b0-58497f6a36f9",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "213c5b4a-45fa-4a0e-a479-e5b3cf004c75",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "03897fc9-a8c7-4e0a-8f5c-fc40b0a983f7",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "0ddb57ba-601d-4d43-8235-31726da53d7e",
+"related_id": "95dcceee-d78f-44a3-8754-decf5494d552",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "0ddb57ba-601d-4d43-8235-31726da53d7e",
+"related_id": "d0f76991-82fc-412b-aea9-c4f023905452",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "0ddb57ba-601d-4d43-8235-31726da53d7e",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "004faa77-1d5e-49ad-a0bc-3e9ccbb6f702",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "59612722-1e45-4345-a59a-e78bc991fbe2",
+"related_id": "47b685ae-45e6-4be0-86c6-be4fdc68bfed",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "59612722-1e45-4345-a59a-e78bc991fbe2",
+"related_id": "95dcceee-d78f-44a3-8754-decf5494d552",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "59612722-1e45-4345-a59a-e78bc991fbe2",
+"related_id": "9e95dbf9-7b93-475f-8187-d8bcebcf4e42",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "59612722-1e45-4345-a59a-e78bc991fbe2",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "21474875-47d8-407b-911f-55449a9a7855",
+"related_id": "47b685ae-45e6-4be0-86c6-be4fdc68bfed",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "21474875-47d8-407b-911f-55449a9a7855",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "0b67b80d-91a5-4e07-81fd-0dd72a4dc564",
+"related_id": "dcc0043e-d9a6-41ab-a74b-902013ade559",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "14166967-a3c2-4c2c-a797-bd8346bcfaf8",
+"related_id": "ee063b9e-643f-42dc-8506-d3355efe2d17",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "7f75cf66-21a3-4f42-a676-933602c53311",
+"related_id": "2ded2523-a2cc-4f55-ab58-8091b1e62c31",
+"kind": "earlier",
+"label": "unrelated"
+},
+{
+"issue_id": "498abc4a-1915-4321-9294-1a30fe789d81",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "498abc4a-1915-4321-9294-1a30fe789d81",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "498abc4a-1915-4321-9294-1a30fe789d81",
+"related_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "14a29c62-d289-4c73-9e94-0e784d933697",
+"related_id": "28a3e857-b51f-44c7-b64c-6437e92e40d5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "14a29c62-d289-4c73-9e94-0e784d933697",
+"related_id": "bdf54467-6abe-4f30-8ee1-238fc3bd804e",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "08ddf44e-3d15-42cc-a96a-9a456a26a4ef",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "08ddf44e-3d15-42cc-a96a-9a456a26a4ef",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "08ddf44e-3d15-42cc-a96a-9a456a26a4ef",
+"related_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "d1bb9b6c-5628-419f-8551-ec636330ca1e",
+"related_id": "0afdd6e8-f8bb-4a31-b7a8-14b126832f1f",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "1ec29d4b-227e-4817-a067-26272461392e",
+"related_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "1ec29d4b-227e-4817-a067-26272461392e",
+"related_id": "6c24a177-11e5-4c2d-bc14-6d82816a2d53",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "1ec29d4b-227e-4817-a067-26272461392e",
+"related_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "1ec29d4b-227e-4817-a067-26272461392e",
+"related_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "7094aeec-7f21-4f82-bc37-a38f32bd1ed0",
+"related_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "7094aeec-7f21-4f82-bc37-a38f32bd1ed0",
+"related_id": "6c24a177-11e5-4c2d-bc14-6d82816a2d53",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "7094aeec-7f21-4f82-bc37-a38f32bd1ed0",
+"related_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "feb13a9e-8d0c-4aec-ba78-228268d36147",
+"related_id": "51e64c19-eb91-493a-9e11-831c582fd30b",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "feb13a9e-8d0c-4aec-ba78-228268d36147",
+"related_id": "67f5c899-d1cf-48d3-939f-e9e5a1e65252",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "feb13a9e-8d0c-4aec-ba78-228268d36147",
+"related_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "feb13a9e-8d0c-4aec-ba78-228268d36147",
+"related_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "feb13a9e-8d0c-4aec-ba78-228268d36147",
+"related_id": "e7c3b754-8e1d-40dc-af9c-1af3a6b57234",
+"kind": "earlier",
+"label": "same_news"
+},
+{
+"issue_id": "8bb89c89-454d-4853-b355-a31add20708e",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "8bb89c89-454d-4853-b355-a31add20708e",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"related_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"related_id": "51e64c19-eb91-493a-9e11-831c582fd30b",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"related_id": "67f5c899-d1cf-48d3-939f-e9e5a1e65252",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"related_id": "6c24a177-11e5-4c2d-bc14-6d82816a2d53",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"related_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"related_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"related_id": "d5e33d70-d9b5-4a69-88a5-ca5c29cc098e",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "36be6d45-bebd-4e0d-971f-1aec52b9409a",
+"related_id": "e7c3b754-8e1d-40dc-af9c-1af3a6b57234",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d5e33d70-d9b5-4a69-88a5-ca5c29cc098e",
+"related_id": "67f5c899-d1cf-48d3-939f-e9e5a1e65252",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "d5e33d70-d9b5-4a69-88a5-ca5c29cc098e",
+"related_id": "6c24a177-11e5-4c2d-bc14-6d82816a2d53",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d5e33d70-d9b5-4a69-88a5-ca5c29cc098e",
+"related_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d5e33d70-d9b5-4a69-88a5-ca5c29cc098e",
+"related_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "d5e33d70-d9b5-4a69-88a5-ca5c29cc098e",
+"related_id": "e7c3b754-8e1d-40dc-af9c-1af3a6b57234",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "3298b166-281d-4ae2-a7b4-bee73e793ffe",
+"related_id": "1ec29d4b-227e-4817-a067-26272461392e",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "3298b166-281d-4ae2-a7b4-bee73e793ffe",
+"related_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "3298b166-281d-4ae2-a7b4-bee73e793ffe",
+"related_id": "51e64c19-eb91-493a-9e11-831c582fd30b",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "3298b166-281d-4ae2-a7b4-bee73e793ffe",
+"related_id": "67f5c899-d1cf-48d3-939f-e9e5a1e65252",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "3298b166-281d-4ae2-a7b4-bee73e793ffe",
+"related_id": "7094aeec-7f21-4f82-bc37-a38f32bd1ed0",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "3298b166-281d-4ae2-a7b4-bee73e793ffe",
+"related_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "3298b166-281d-4ae2-a7b4-bee73e793ffe",
+"related_id": "d5e33d70-d9b5-4a69-88a5-ca5c29cc098e",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "3298b166-281d-4ae2-a7b4-bee73e793ffe",
+"related_id": "e7c3b754-8e1d-40dc-af9c-1af3a6b57234",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "unsure"
+},
+{
+"issue_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"related_id": "95dcceee-d78f-44a3-8754-decf5494d552",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"related_id": "d0f76991-82fc-412b-aea9-c4f023905452",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "6b4cc540-17aa-4d37-b23f-933abafc16ee",
+"related_id": "427b7409-f91d-47db-9bf1-4ab1e00cba25",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "f8d0e1e0-d2c3-4ca7-a4d3-41bd3ba36c3f",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "f8d0e1e0-d2c3-4ca7-a4d3-41bd3ba36c3f",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "96a45a7c-5278-40b7-8ac0-9e121c80921c",
+"related_id": "28a3e857-b51f-44c7-b64c-6437e92e40d5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "96a45a7c-5278-40b7-8ac0-9e121c80921c",
+"related_id": "bdf54467-6abe-4f30-8ee1-238fc3bd804e",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "c72af81c-d3d9-498f-b72e-55f7bdf2d541",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "c72af81c-d3d9-498f-b72e-55f7bdf2d541",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "c72af81c-d3d9-498f-b72e-55f7bdf2d541",
+"related_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "0fd678bb-5a4d-4451-9b66-efb1b29b2c13",
+"related_id": "28a3e857-b51f-44c7-b64c-6437e92e40d5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "0fd678bb-5a4d-4451-9b66-efb1b29b2c13",
+"related_id": "bdf54467-6abe-4f30-8ee1-238fc3bd804e",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "a6649678-134f-417e-a71a-42c77ba0f48e",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "a6649678-134f-417e-a71a-42c77ba0f48e",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "0325d777-6c4f-4a6e-8c43-f317e612a57c",
+"related_id": "6c24a177-11e5-4c2d-bc14-6d82816a2d53",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "0325d777-6c4f-4a6e-8c43-f317e612a57c",
+"related_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "0325d777-6c4f-4a6e-8c43-f317e612a57c",
+"related_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"related_id": "474b4686-8c38-44dc-8928-40048d7f6973",
+"kind": "later",
+"label": "correct"
+},
+{
+"issue_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"related_id": "51e64c19-eb91-493a-9e11-831c582fd30b",
+"kind": "later",
+"label": "correct"
+},
+{
+"issue_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"related_id": "67f5c899-d1cf-48d3-939f-e9e5a1e65252",
+"kind": "later",
+"label": "correct"
+},
+{
+"issue_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"related_id": "81918a00-df73-4725-985d-fd6291c90d0d",
+"kind": "later",
+"label": "correct"
+},
+{
+"issue_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"related_id": "b00eba2e-6013-4e6f-9e62-cd836c4b515d",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "826e087a-1006-420e-be8e-51cbc7c386a5",
+"related_id": "e7c3b754-8e1d-40dc-af9c-1af3a6b57234",
+"kind": "later",
+"label": "correct"
+},
+{
+"issue_id": "c0e0eecc-e085-4eb5-81cb-d27c1037d11f",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "c0e0eecc-e085-4eb5-81cb-d27c1037d11f",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "c0e0eecc-e085-4eb5-81cb-d27c1037d11f",
+"related_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "2e652267-5943-46b7-b20c-ee19e9bd6049",
+"related_id": "427b7409-f91d-47db-9bf1-4ab1e00cba25",
+"kind": "earlier",
+"label": "correct"
+},
+{
+"issue_id": "3378ec65-fcb6-4753-b739-8312984199c1",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "3378ec65-fcb6-4753-b739-8312984199c1",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "89c249e8-a95c-4572-921c-3fb11424442a",
+"related_id": "427b7409-f91d-47db-9bf1-4ab1e00cba25",
+"kind": "later",
+"label": "wrong_direction"
+},
+{
+"issue_id": "16ba4395-c811-4726-b959-bef0286b5179",
+"related_id": "87eeacdd-6f18-4772-8456-5e796644a4ef",
+"kind": "other_side",
+"label": "same_news"
+},
+{
+"issue_id": "16ba4395-c811-4726-b959-bef0286b5179",
+"related_id": "d72cd3c5-f584-4875-b6db-1e4f976b573b",
+"kind": "other_side",
+"label": "correct"
+},
+{
+"issue_id": "16ba4395-c811-4726-b959-bef0286b5179",
+"related_id": "fcdcace7-a188-477a-959a-1196ae23c20c",
+"kind": "other_side",
+"label": "correct"
+}
+]
+}
