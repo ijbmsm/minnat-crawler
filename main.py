@@ -482,6 +482,13 @@ def run_pipeline() -> None:
     except Exception as e:
         print(f"  [warn] 사안 재구성 실패: {e}")
 
+    # 7-1. 인사 결말(재가·지명 철회·사퇴)을 대통령 인사 기록에 남긴다
+    try:
+        from appointments import record_recent
+        record_recent(apply=True, only_if_new=None)
+    except Exception as e:
+        print(f"  [warn] 인사 기록 실패: {e}")
+
     # 8. 비활성화 + 스냅샷
     print("\n[8] 비활성화 + 스냅샷...")
     deactivate_old_events()

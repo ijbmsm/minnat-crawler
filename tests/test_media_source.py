@@ -68,6 +68,10 @@ def test_politics_filter_keeps_obvious_political_news():
 
 def test_politics_filter_has_no_person_names():
     """명단을 넣으면 목록이 사람 수에 비례해 늘어난다. 직위·기관·절차만 넣는다."""
+    import os
+    import pytest
+    if "example.invalid" in os.environ.get("SUPABASE_URL", ""):
+        pytest.skip("실제 DB 가 있어야 하는 검사 (CI 에는 키가 없다)")
     from crawlers.news import POLITICS_KEYWORDS
     from db import get_client
     names = {p["name"] for p in get_client().table("politicians")

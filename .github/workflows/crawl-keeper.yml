@@ -5,8 +5,10 @@ name: 크롤러 예약 보조
 # 늦어지거나 빠질 수 있다고 문서에도 적혀 있어서, 예약에만 기대지 않는다.
 #
 # 이 워크플로는 스스로를 이어 붙인다:
-#   1) 다음 슬롯(UTC 3시간마다 17분)까지 기다린다
-#   2) 최근 40분 안에 크롤러가 시작된 적이 없으면 crawl.yml 을 실행시킨다
+#   1) 다음 30분 눈금(UTC 매시 17분·47분)까지 기다린다
+#   2) 3시간 눈금(UTC 0·3·…·21시 17분)이면 전체 수집(crawl.yml)을,
+#      그 밖의 눈금이면 확정 뉴스 빠른 수집(breaking.yml)을 실행시킨다
+#      (2026-12-14 추가 — 한준호 장관 재가가 3시간 간격 때문에 늦게 실렸다)
 #   3) 자기 자신을 다시 실행시키고 끝난다
 # GITHUB_TOKEN 으로 보낸 workflow_dispatch 는 새 실행을 만든다(문서화된 예외).
 # 공개 저장소라 기다리는 시간은 비용이 없다. 사슬이 끊기면 아래 cron 이나
@@ -27,23 +29,26 @@ permissions:
 jobs:
   keep:
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: 다음 슬롯까지 기다리기
+      - name: 다음 눈금까지 기다리기
+        id: tick
         run: |
           now=$(date -u +%s)
-          h=$(date -u +%-H); m=$(date -u +%-M)
-          # 다음 (3의 배수 시, 17분)
-          base=$(date -u -d "$(date -u +%Y-%m-%d) 00:17" +%s)
-          slot=$base
-          while [ "$slot" -le "$now" ]; do slot=$((slot + 10800)); done
+          # 다음 (매시 17분 또는 47분)
+          slot=$(date -u -d "$(date -u +%Y-%m-%d) 00:17" +%s)
+          while [ "$slot" -le "$now" ]; do slot=$((slot + 1800)); done
           wait=$((slot - now))
-          echo "다음 슬롯 $(date -u -d @$slot +%FT%TZ), ${wait}초 대기"
+          h=$(date -u -d @$slot +%-H); m=$(date -u -d @$slot +%-M)
+          if [ "$m" = "17" ] && [ $((h % 3)) -eq 0 ]; then kind=crawl; else kind=breaking; fi
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "다음 눈금 $(date -u -d @$slot +%FT%TZ) ($kind), ${wait}초 대기"
           sleep "$wait"
-      - name: 최근 실행이 없으면 크롤러 실행
+      - name: 전체 수집 (3시간 눈금)
+        if: steps.tick.outputs.kind == 'crawl'
         run: |
           since=$(date -u -d '40 minutes ago' +%FT%TZ)
           recent=$(gh api "repos/$REPO/actions/workflows/crawl.yml/runs?per_page=5" \
@@ -53,6 +58,16 @@ jobs:
             gh api -X POST "repos/$REPO/actions/workflows/crawl.yml/dispatches" -f ref=main
             echo "크롤러 실행시킴"
           fi
+      - name: 확정 뉴스 빠른 수집 (그 밖의 눈금)
+        if: steps.tick.outputs.kind == 'breaking'
+        run: |
+          # 전체 수집이 돌거나 기다리는 중이면 건너뛴다. 같은 concurrency 그룹이라
+          # 대기 중인 전체 수집을 빠른 수집이 밀어내(취소시켜) 버릴 수 있다.
+          busy=$(gh api "repos/$REPO/actions/workflows/crawl.yml/runs?per_page=5" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$busy" != "0" ]; then echo "전체 수집 진행 중 — 건너뜀"; exit 0; fi
+          gh api -X POST "repos/$REPO/actions/workflows/breaking.yml/dispatches" -f ref=main
+          echo "빠른 수집 실행시킴"
       - name: 다음 대기 이어 붙이기
         if: always()
         run: gh api -X POST "repos/$REPO/actions/workflows/crawl-keeper.yml/dispatches" -f ref=main
