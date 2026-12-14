@@ -19,7 +19,8 @@
 - 사전 풀이는 일반적인 뜻만. 지금 사안의 사람·정당·사건을 넣지 않는다.
 
 ## 모델
-- 기사·사안 쉬운 설명: Haiku 5.5 (FAST_MODEL). --eval 로 Sonnet 5.5 와 비교한 결과로 정했다 (PR 본문 참고).
+- 사안 쉬운 설명: Sonnet 5.5 (QUALITY_MODEL) + 교열 한 번. 2026-12-14 --eval(사안 6개)에서 Haiku 는 여야를 뒤바꾸거나 연도를 틀렸다.
+- 기사 쉬운 설명: Haiku 5.5 (FAST_MODEL). 기사 수가 많고 한 건이 짧아 작은 모델로 충분했다 (본문이 짧은 기사는 건너뛴다).
 - 사전 풀이: Sonnet 5.5 (QUALITY_MODEL). 한 낱말에 한 번만 만들어 계속 쓰므로 정확도를 우선한다.
 
 CLI:
@@ -401,30 +402,46 @@ def validate_story(raw: dict | None, source: str, dates: list[date], names: set[
     return (None if problems else out), problems
 
 
-def write_story_easy(title: str, flow: dict | None, status: str | None, model: str | None = None) -> tuple[dict | None, list[str]]:
-    from model_caps import FAST_MODEL
-    model = model or FAST_MODEL
+def write_story_easy(title: str, flow: dict | None, status: str | None, model: str | None = None,
+                     review: bool = True) -> tuple[dict | None, list[str]]:
+    """사안 쉬운 설명.
+
+    모델: 큰 모델(QUALITY_MODEL). 2026-12-14 평가(사안 6개)에서 작은 모델은 여야를 뒤바꾸거나(DMZ)
+    연도를 틀리고(가상자산) 교열 지적이 3~7건, 큰 모델은 2~3건이었다. 사안은 100개 남짓이라 비용이 작다.
+    review: 쓴 뒤 교열(사실·균형)을 한 번 받고, 지적이 있으면 한 번 고쳐 쓴다. 고친 원고가 검사에 걸리면 처음 원고를 쓴다.
+    """
+    from model_caps import QUALITY_MODEL
+    model = model or QUALITY_MODEL
     if not ((flow or {}).get("summary") or {}).get("what") and not (flow or {}).get("beats"):
         return None, ["흐름 없음"]
     source, dates = story_source(title, flow, status)
     names = flow_names(flow)
-    feedback: list[str] = []
-    problems: list[str] = []
-    # 작은 모델로 두 번, 그래도 걸리면 큰 모델로 한 번 (2026-12-14 평가: 한준호 사안에서 작은 모델이 두 번 다 걸렸다)
-    from model_caps import QUALITY_MODEL
-    tries = [model, model] + ([QUALITY_MODEL] if model != QUALITY_MODEL else [])
-    for use in tries:
-        prompt = source + ("\n\n## 지난 원고에서 고칠 점\n" + "\n".join(f"- {p}" for p in feedback[:10]) if feedback else "")
-        raw = call_json(use, STORY_SYSTEM, prompt, STORY_SCHEMA)
+
+    def attempt(feedback: list[str], head: str = "지난 원고에서 고칠 점") -> tuple[dict | None, list[str]]:
+        prompt = source + (f"\n\n## {head}\n" + "\n".join(f"- {p}" for p in feedback[:10]) if feedback else "")
+        raw = call_json(model, STORY_SYSTEM, prompt, STORY_SCHEMA)
         if raw is None:
             return None, ["모델 호출 실패"]
-        easy, problems = validate_story(raw, source, dates, names)
-        if easy:
-            easy.update({"model": use, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                         "key": flow_key(title, flow, status), "v": VERSION})
-            return easy, []
-        feedback = problems
-    return None, problems
+        return validate_story(raw, source, dates, names)
+
+    easy, problems = attempt([])
+    if not easy and problems != ["모델 호출 실패"]:
+        easy, problems = attempt(problems)
+    if not easy:
+        return None, problems
+
+    reviewed = 0
+    if review:
+        notes = fact_check(source, easy)
+        reviewed = len(notes)
+        if notes:
+            fixed, _ = attempt(notes + [f"지난 원고: 한 줄로 '{easy['one_line']}' / 왜 중요해 '{easy['why']}' / 다음엔 '{easy.get('next') or ''}'"],
+                               head="교열 기자가 지적한 점 — 사실과 균형만 고치고 나머지는 그대로 둔다")
+            if fixed:
+                easy = fixed
+    easy.update({"model": model, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                 "key": flow_key(title, flow, status), "v": VERSION, "review_notes": reviewed})
+    return easy, []
 
 
 # ── 기사 ────────────────────────────────────────────────────────────────────
@@ -889,7 +906,7 @@ def run_eval(client, args) -> int:
             print(f"      {q}")
         for model in (FAST_MODEL, QUALITY_MODEL):
             mark = USAGE["by_model"].get(model, [0, 0])[:]
-            easy, problems = write_story_easy(s["title"], s["flow"], s.get("status"), model)
+            easy, problems = write_story_easy(s["title"], s["flow"], s.get("status"), model, review=False)
             used = USAGE["by_model"].get(model, [0, 0])
             if not easy:
                 print(f"  [{model}] 실패 {problems[:4]}")

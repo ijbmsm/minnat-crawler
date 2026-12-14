@@ -50,7 +50,7 @@ jobs:
         run: |
           case "$MODE" in
             hourly)
-              python easy_explain.py --stories --stale --apply --limit 30
+              python easy_explain.py --stories --stale --apply --limit 12
               python easy_explain.py --articles --missing --days 3 --apply --limit 400 --workers 6
               python easy_explain.py --glossary --pending --apply --limit 60 ;;
             eval)
