@@ -360,9 +360,15 @@ def _story_lines(storylines: list[dict]) -> str:
     return "\n".join(lines)
 
 
+USAGE: Counter = Counter()
+
+
 def judge_batch(titles: list[str], storylines: list[dict], model: str | None = None) -> dict[int, tuple[int, str]]:
-    from model_caps import FAST_MODEL, json_output, text_of, is_refusal
+    """model 끝에 ":off" 를 붙이면 생각을 끈다 (비교용)."""
+    from model_caps import FAST_MODEL, json_output, text_of, is_refusal, no_thinking_kwargs
     model = model or FAST_MODEL
+    think_off = model.endswith(":off")
+    model = model.removesuffix(":off")
     from storyline_flow import _get_client
     body = "사안\n" + _story_lines(storylines) + "\n\n제목\n" + "\n".join(f"[{i}] {t}" for i, t in enumerate(titles))
     try:
@@ -371,9 +377,13 @@ def judge_batch(titles: list[str], storylines: list[dict], model: str | None = N
             # 2026-12-14 생각 없이 돌린 시험에서 반대 시국선언 기사 제목을 pro_gov 로 다는 일이 잦았다
             model=model, max_tokens=12000, system=JUDGE_SYSTEM,
             messages=[{"role": "user", "content": body}],
-            thinking={"type": "adaptive"},
+            **(no_thinking_kwargs(model) if think_off else {"thinking": {"type": "adaptive"}}),
             output_config={**json_output(JUDGE_SCHEMA), "effort": "low"},
         )
+        u = getattr(resp, "usage", None)
+        if u:
+            USAGE[f"{model}{':off' if think_off else ''}:in"] += getattr(u, "input_tokens", 0) or 0
+            USAGE[f"{model}{':off' if think_off else ''}:out"] += getattr(u, "output_tokens", 0) or 0
         if is_refusal(resp):
             return {}
         return clean_judgements(json.loads(text_of(resp)), len(titles), len(storylines))
@@ -697,7 +707,8 @@ def eval_models(models: list[str]) -> int:
             res.update({k + i: v for i, v in part.items()})
         results[m] = res
         c = Counter(v[1] for v in res.values())
-        print(f"{m}: 판정 {len(res)} 사안 맞춤 {sum(1 for v in res.values() if v[0] >= 0)} {dict(c)}")
+        print(f"{m}: 판정 {len(res)} 사안 맞춤 {sum(1 for v in res.values() if v[0] >= 0)} {dict(c)} "
+              f"토큰 in {USAGE[m + ':in']} out {USAGE[m + ':out']}")
     slugs = [s["slug"] for s in storylines]
     for i, (source, t) in enumerate(titles):
         cells = []
@@ -723,7 +734,7 @@ def main() -> int:
     if args.cmd == "probe":
         return probe()
     if args.cmd == "eval":
-        return eval_models(args.model or ["claude-haiku-5-5", "claude-sonnet-5-5"])
+        return eval_models(args.model or ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5:off"])
     if args.cmd == "aggregate":
         client = _client()
         aggregate(client, {s["slug"]: s for s in active_storylines(client)}, args.apply)
