@@ -1,0 +1,57 @@
+name: 쟁점 토론
+
+# 의견이 실제로 갈리는 사안에 질문 하나와 양쪽 논거를 붙인다 (storyline_debate.py → story_debates).
+# 토론이 아직 없는 사안만 본다. 표가 붙은 토론은 다시 쓰지 않는다.
+on:
+  schedule:
+    # 하루 한 번 (KST 06:20). 새 사안이 생겨도 흐름이 먼저 써져야 하므로 급하지 않다
+    - cron: '20 21 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run: 출력만 / apply: 저장 / slug-preview · slug-apply: 지정한 사안만"
+        type: choice
+        options: [dry-run, apply, slug-preview, slug-apply]
+        default: dry-run
+      limit:
+        description: "몇 개까지 (dry-run · apply)"
+        type: string
+        default: "10"
+      slugs:
+        description: "slug-* 에서 쓸 사안 slug (쉼표로 여러 개)"
+        type: string
+        default: ""
+
+concurrency:
+  group: debates
+  cancel-in-progress: false
+
+jobs:
+  debates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # 입력을 run 에 바로 끼우지 않는다 (셸 주입)
+      MODE: ${{ inputs.mode || 'apply' }}
+      LIMIT: ${{ inputs.limit || '10' }}
+      SLUGS: ${{ inputs.slugs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_storyline_debate.py tests/test_storyline_flow.py
+      - name: 실행
+        run: |
+          case "$MODE" in
+            dry-run)      python storyline_debate.py --missing --limit "$LIMIT" ;;
+            apply)        python storyline_debate.py --missing --apply --limit "$LIMIT" ;;
+            slug-preview) python storyline_debate.py --slug "$SLUGS" ;;
+            slug-apply)   python storyline_debate.py --slug "$SLUGS" --apply ;;
+            *) echo "unknown mode $MODE"; exit 1 ;;
+          esac
