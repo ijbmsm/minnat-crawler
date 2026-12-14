@@ -67,7 +67,7 @@ def find_outliers(
 
 # 묶음 안 기사들과의 **평균** 유사도. 중심과의 코사인을 쓰면 묶음이 커질수록 중심이 흐려져
 # 값이 부풀고, "이 대통령 ~" 동정 기사가 눈덩이처럼 한 묶음(103건)으로 뭉쳤다.
-JOIN_THRESHOLD = 0.62
+JOIN_THRESHOLD = 0.66
 WINDOW_DAYS = 7
 
 
@@ -87,7 +87,7 @@ def recluster(
 ) -> list[list[dict]]:
     """사건 하나의 기사를 같은 일끼리 다시 나눈다. 임베딩 없는 기사는 빼고 돌려준다.
 
-    시간 순으로 훑는다. 마지막 기사가 window_days 안인 묶음 가운데 기사들과의 평균 유사도가
+    시간 순으로 훑는다. **첫 기사**가 window_days 안인 묶음 가운데 기사들과의 평균 유사도가
     가장 높은 곳이 join 이상이면 거기 넣고, 아니면 새 묶음을 연다.
     """
     items = [m for m in members if m["id"] in embs and _ts(m.get("published_at"))]
@@ -98,7 +98,9 @@ def recluster(
         t = _ts(m["published_at"])
         best, best_s = None, -1.0
         for g in groups:
-            if (t - g["last"]).total_seconds() > window_days * 86400:
+            # 마지막 기사 기준으로 재면 묶음이 사슬처럼 몇 주씩 늘어나 "인사 발표" 같은
+            # 주제 전체(중수청장·특별감찰관·법무장관·경찰청장)가 한 사건이 된다
+            if (t - g["first"]).total_seconds() > window_days * 86400:
                 continue
             s = sum(cos(e, v) for v in g["vecs"]) / len(g["vecs"])
             if s > best_s:
@@ -108,7 +110,7 @@ def recluster(
             best["vecs"].append(e)
             best["last"] = t
         else:
-            groups.append({"items": [m], "vecs": [e], "last": t})
+            groups.append({"items": [m], "vecs": [e], "first": t, "last": t})
     return [g["items"] for g in groups]
 
 
