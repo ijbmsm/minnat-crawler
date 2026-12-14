@@ -68,6 +68,8 @@ SEARCH_HOURS = 48
 ACTIVE_HOURS = 48             # 이만큼 새 신호·기사가 없으면 지난 일
 EXPLAIN_DAILY_CAP = 40        # Sonnet 설명 하루 상한
 EXPLAIN_PER_ISSUE_DAY = 3     # 한 이슈를 하루에 다시 쓰는 최대 횟수
+DUP_SHARE = 0.5               # 근거 기사가 작은 쪽의 이 비율 이상 겹치면 같은 일 (2026-12-15: 중복 세 쌍은 64~100%)
+DUP_MIN = 3                   # 그리고 겹친 기사가 이만큼 (작은 쪽이 이보다 적으면 전부)
 REEXPLAIN_GROWTH = 1.5        # 기사 수가 이만큼 늘면 다시 쓴다
 REEXPLAIN_MIN_HOURS = 3
 MAX_EXPLAIN_ARTICLES = 36
@@ -295,6 +297,23 @@ def same_issue(anchors_a: list[str], anchors_b: list[str]) -> bool:
     if not a or not b:
         return False
     return a <= b or b <= a or any(x in y or y in x for x in a for y in b if min(len(x), len(y)) >= 3)
+
+
+def same_articles(a: set[str], b: set[str]) -> bool:
+    """근거 기사 묶음이 크게 겹치면 낱말이 달라도 같은 일이다 ('일본·식료품' 과 '일본·소비세')."""
+    if not a or not b:
+        return False
+    shared = len(a & b)
+    small = min(len(a), len(b))
+    return shared >= min(DUP_MIN, small) and shared / small >= DUP_SHARE
+
+
+def keep_of(x: dict, y: dict) -> tuple[dict, dict]:
+    """중복 둘 중 남길 쪽과 접을 쪽. 보이는 것 > 점수 높았던 것 > 먼저 잡힌 것."""
+    def key(i):
+        return (not i.get("hidden"), bool(i.get("explain")), i.get("peak_score") or i.get("score") or 0,
+                -(_dt(i.get("first_seen_at")) or _now()).timestamp())
+    return (x, y) if key(x) >= key(y) else (y, x)
 
 
 def group_matches(group: list[dict], anchors: list[str], share: float = 0.4) -> bool:
@@ -898,7 +917,46 @@ def load_signals(client, hours: int) -> list[dict]:
 
 def active_issues(client) -> list[dict]:
     since = _iso(_now() - timedelta(hours=ACTIVE_HOURS + 24))
-    return client.table("radar_issues").select("*").gte("last_seen_at", since).limit(300).execute().data or []
+    rows = client.table("radar_issues").select("*").gte("last_seen_at", since).limit(300).execute().data or []
+    return [r for r in rows if r.get("hidden_reason") != "merged"]
+
+
+def issue_urls(client, ids: list[str]) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = defaultdict(set)
+    for i in range(0, len(ids), 50):
+        rows = (client.table("radar_issue_articles").select("issue_id,url").in_("issue_id", ids[i:i + 50])
+                .limit(5000).execute().data or [])
+        for r in rows:
+            out[r["issue_id"]].add(r["url"])
+    return out
+
+
+def merge_issue(client, keep: dict, drop: dict, apply: bool) -> None:
+    """같은 일로 두 번 잡힌 이슈를 하나로 접는다. 사이트는 signals.merged_into 를 보고 옛 주소를 남긴 쪽으로 넘긴다."""
+    print(f"  [radar] 합침: {drop['title']} → {keep['title']}")
+    if not apply:
+        return
+    sig = {**(drop.get("signals") or {}), "merged_into": keep["slug"]}
+    client.table("radar_issues").update({"hidden": True, "hidden_reason": "merged", "signals": sig,
+                                         "updated_at": _iso(_now())}).eq("id", drop["id"]).execute()
+
+
+def dedupe(client, apply: bool) -> int:
+    """활성 이슈끼리 근거 기사가 크게 겹치면 하나로 접는다. 매 실행 끝에 돈다."""
+    issues = [i for i in active_issues(client) if i.get("status") != "past"]
+    urls = issue_urls(client, [i["id"] for i in issues])
+    gone: set[str] = set()
+    merged = 0
+    for a_i, a in enumerate(issues):
+        for b in issues[a_i + 1:]:
+            if a["id"] in gone or b["id"] in gone:
+                continue
+            if same_articles(urls.get(a["id"], set()), urls.get(b["id"], set())):
+                keep, drop = keep_of(a, b)
+                merge_issue(client, keep, drop, apply)
+                gone.add(drop["id"])
+                merged += 1
+    return merged
 
 
 def explains_today(client) -> int:
@@ -1008,9 +1066,10 @@ def run(apply: bool) -> int:
     budget = EXPLAIN_DAILY_CAP - (explains_today(client) if apply else 0)
     now = _now()
 
-    def refresh(issue: dict, st: dict | None) -> None:
+    def refresh(issue: dict, st: dict | None, arts: list[dict] | None = None) -> None:
         nonlocal budget
-        arts = search_articles(issue["query"], issue["anchors"], now)
+        if arts is None:
+            arts = search_articles(issue["query"], issue["anchors"], now)
         ev = evidence(arts)
         hrs = hourly(recent, issue["anchors"], now)
         last_art = _dt(arts[-1]["published_at"]) if arts else None
@@ -1062,8 +1121,18 @@ def run(apply: bool) -> int:
         if apply and issue.get("id"):
             client.table("radar_issues").update(upd).eq("id", issue["id"]).execute()
 
+    new_rows: list[dict] = []
+    known_urls = issue_urls(client, [i["id"] for i in issues if i.get("id")]) if judged else {}
     for j in judged:
         st = j["stats"]
+        j_arts = search_articles(j["query"], j["anchors"], now)
+        j_urls = {a["url"] for a in j_arts}
+        dup = next((i for i in issues + new_rows if same_articles(j_urls, known_urls.get(i.get("id"), set()))), None)
+        if dup:
+            print(f"  [radar] 이미 있는 일: {j['title']} → {dup['title']}")
+            if dup in issues:
+                touched[dup["id"]] = dup
+            continue
         first = min([_dt(r.get("published_at") or r.get("seen_at")) for r in groups_for(j, fresh)] or [now])
         row = {"slug": issue_slug(j["section"], j["anchors"], first), "title": j["title"], "section": j["section"],
                "query": j["query"], "anchors": j["anchors"], "status": "rising", "score": st["score"],
@@ -1074,8 +1143,11 @@ def run(apply: bool) -> int:
             saved = client.table("radar_issues").upsert(row, on_conflict="slug").execute().data
             row = saved[0] if saved else row
         counts["new"] += 1
+        if row.get("id"):
+            known_urls[row["id"]] = j_urls
+            new_rows.append(row)
         print(f"[radar] 새 이슈: {j['title']} · {j['section']} · 낱말 {j['anchors']} · 점수 {st['score']}")
-        refresh(row, st)
+        refresh(row, st, j_arts)
 
     for iid, issue in touched.items():
         st = next((s for g, s in stats if group_matches(g, issue["anchors"])), None)
@@ -1092,8 +1164,9 @@ def run(apply: bool) -> int:
             client.table("radar_issues").update({"status": status, "signals": {**(issue.get("signals") or {}), "hourly": hrs},
                                                  "updated_at": _iso(now)}).eq("id", issue["id"]).execute()
 
+    counts["merged"] = dedupe(client, apply)
     cost = {m: {"in": i, "out": o} for m, (i, o) in USAGE.items()} | {"usd": cost_usd()}
-    print(f"[radar] 새 {counts['new']} · 갱신 {counts['updated']} · 설명 {counts['explained']} · 비용 ${cost['usd']}")
+    print(f"[radar] 새 {counts['new']} · 합침 {counts['merged']} · 갱신 {counts['updated']} · 설명 {counts['explained']} · 비용 ${cost['usd']}")
     if apply:
         client.table("radar_runs").insert({"started_at": _iso(started), "finished_at": _iso(_now()),
                                            "counts": counts, "cost": cost}).execute()
@@ -1179,7 +1252,13 @@ def main() -> int:
     rw = sub.add_parser("rewrite", help="설명 규칙이 바뀐 뒤 보이는 이슈를 다시 쓴다")
     rw.add_argument("--limit", type=int, default=30)
     rw.add_argument("--apply", action="store_true")
+    dd = sub.add_parser("dedupe", help="근거 기사가 겹치는 활성 이슈를 하나로 접는다")
+    dd.add_argument("--apply", action="store_true")
     args = ap.parse_args()
+    if args.cmd == "dedupe":
+        n = dedupe(_client(), args.apply)
+        print(f"[radar] 합침 {n}")
+        return 0
     if args.cmd == "probe":
         return probe()
     if args.cmd == "preview":

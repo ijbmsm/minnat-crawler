@@ -167,3 +167,21 @@ def test_old_version_is_rewritten():
     assert rd.needs_explain(issue, 10, now, 5) is True
     issue["explain"]["version"] = rd.VERSION
     assert rd.needs_explain(issue, 10, now, 5) is False
+
+
+def test_same_articles_overlap():
+    a = {f"u{i}" for i in range(36)}
+    b = {f"u{i}" for i in range(13, 49)}          # 23/36 겹침 (유승민 딸 두 건)
+    assert rd.same_articles(a, b)
+    assert rd.same_articles({"x1", "x2", "x3", "x4"}, {"x1", "x2", "x3", "x4"})   # 여군 4/4
+    assert not rd.same_articles({f"u{i}" for i in range(30)}, {"u1", "u2", "z1", "z2", "z3", "z4"})  # 2건만
+    assert not rd.same_articles(set(), {"u1"})
+    assert not rd.same_articles({f"u{i}" for i in range(10)}, {f"u{i}" for i in range(6, 30)})   # 4/10
+
+
+def test_keep_of_prefers_visible_then_peak():
+    a = {"hidden": False, "explain": {}, "peak_score": 0.07, "first_seen_at": "2026-12-13T07:01:00+00:00"}
+    b = {"hidden": False, "explain": {}, "peak_score": 10, "first_seen_at": "2026-12-13T07:01:00+00:00"}
+    assert rd.keep_of(a, b) == (b, a)
+    c = {"hidden": True, "explain": None, "peak_score": 99}
+    assert rd.keep_of(a, c) == (a, c)
