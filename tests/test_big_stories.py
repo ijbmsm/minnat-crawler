@@ -71,6 +71,16 @@ def test_measure_counts_window_and_active_days():
     assert ev["first"] == "2026-12-12" and ev["peak_day"] == "2026-12-12"
 
 
+def test_active_days_ignore_trickle_around_spike():
+    # 통계 발표 하루에 몰리고 다른 날은 몇 건씩 — 하루짜리로 본다
+    major = {f"매체{i}" for i in range(20)}
+    arts = _arts({"2026-12-13": 4, "2026-12-14": 60}, outlets=20)
+    ev = bs.measure(arts, date(2026, 12, 14), major=major)
+    assert ev["active_days"] == 1
+    arts = _arts({"2026-12-12": 15, "2026-12-13": 4, "2026-12-14": 60}, outlets=20)
+    assert bs.measure(arts, date(2026, 12, 14), major=major)["active_days"] == 2
+
+
 def test_is_big_rejects_one_day_spike():
     spike = {"articles": 300, "major_articles": 80, "outlets": 40, "major_outlets": 12, "active_days": 1}
     assert not bs.is_big(spike)

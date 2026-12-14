@@ -75,7 +75,9 @@ CATEGORY_SLUG = {"경제": "economy", "사회": "society", "IT·과학": "tech",
                  "생활·문화": "life", "재난·사고": "disaster"}
 SECTIONS = CATEGORIES + ["정치", "연예"]
 
-# 주요 언론 '전체기사·최신기사' 피드 (정치면 아님). 이름은 config.MEDIA_LEAN/MEDIA_DOMAINS 표기와 같게.
+# 주요 언론 '전체기사·최신기사' 피드 (정치면 아님). 대부분 최근 50~100건(몇 시간치)만 주므로
+# 워크플로가 매시간 돌며 trend_headlines 에 쌓고, 묶기는 쌓인 72시간치로 한다.
+# 2026-12-14 점검: JTBC 피드는 2024년에 멈췄고 한국경제는 0건이라 뺐다. 이름은 config.MEDIA_LEAN/MEDIA_DOMAINS 표기와 같게.
 FEEDS: list[dict[str, str]] = [
     {"name": "연합뉴스", "url": "https://www.yna.co.kr/rss/news.xml"},
     {"name": "한겨레", "url": "https://www.hani.co.kr/rss/"},
@@ -83,12 +85,11 @@ FEEDS: list[dict[str, str]] = [
     {"name": "동아일보", "url": "https://rss.donga.com/total.xml"},
     {"name": "조선일보", "url": "https://www.chosun.com/arc/outboundfeeds/rss/?outputType=xml"},
     {"name": "뉴시스", "url": "https://newsis.com/RSS/sokbo.xml"},
-    {"name": "JTBC", "url": "https://fs.jtbc.co.kr/RSS/newsflash.xml"},
+    {"name": "국민일보", "url": "https://www.kmib.co.kr/rss/data/kmibRssAll.xml"},
     {"name": "오마이뉴스", "url": "http://rss.ohmynews.com/rss/ohmynews.xml"},
     {"name": "세계일보", "url": "https://www.segye.com/Articles/RSSList/segye_recent.xml"},
     {"name": "SBS", "url": "https://news.sbs.co.kr/news/newsflashRssFeed.do?plink=RSSREADER"},
     {"name": "매일경제", "url": "https://www.mk.co.kr/rss/30000001/"},
-    {"name": "한국경제", "url": "https://www.hankyung.com/feed/all-news"},
 ]
 
 OPINION = ("사설", "칼럼", "오피니언", "시론", "논설", "기고", "[인터뷰]", "기자의 눈", "만평", "[포토]", "포토]")
@@ -245,7 +246,10 @@ def measure(articles: list[dict], window_end: date, window_days: int = WINDOW_DA
         "outlets": len(outlets),
         "major_articles": sum(major_by_day.values()),
         "major_outlets": len(outlets & major),
-        "active_days": sum(1 for n in major_by_day.values() if n >= BIG_DAY_MIN),
+        # 하루 반짝(통계 발표 같은)과 며칠 이어진 일을 가른다 — 그날 주요 매체 기사가
+        # BIG_DAY_MIN 건 이상이고 가장 많았던 날의 15% 이상일 때만 '보도된 날' 로 센다
+        "active_days": sum(1 for n in major_by_day.values()
+                           if n >= max(BIG_DAY_MIN, math.ceil(0.15 * max(major_by_day.values(), default=0)))),
         "days": len(by_day),
         "first": min(by_day).isoformat() if by_day else "",
         "last": max(by_day).isoformat() if by_day else "",
