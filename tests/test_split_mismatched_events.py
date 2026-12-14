@@ -41,3 +41,39 @@ def test_never_splits_representative():
 def test_issue_text_joins_title_and_summary():
     assert issue_text({"title": "가", "summary": "나"}) == "가 나"
     assert issue_text({"title": "가", "summary": None}) == "가"
+
+
+from split_mismatched_events import plan_event, recluster
+
+
+def _m(i, day, hour=0):
+    return {"id": i, "published_at": f"2026-10-{day:02d}T{hour:02d}:00:00+00:00", "title": i}
+
+
+def test_recluster_keeps_same_story_together_and_splits_others():
+    embs = {
+        "a1": [1.0, 0.0, 0.0], "a2": [0.98, 0.1, 0.0], "a3": [0.97, 0.0, 0.1],
+        "b1": [0.0, 1.0, 0.0], "b2": [0.1, 0.97, 0.0],
+    }
+    members = [_m("a1", 1), _m("b1", 1, 5), _m("a2", 2), _m("b2", 2, 3), _m("a3", 3)]
+    groups = recluster(members, embs, cos)
+    assert sorted(sorted(m["id"] for m in g) for g in groups) == [["a1", "a2", "a3"], ["b1", "b2"]]
+
+
+def test_recluster_does_not_join_across_long_gap():
+    embs = {"x1": [1.0, 0.0], "x2": [1.0, 0.0]}
+    groups = recluster([_m("x1", 1), _m("x2", 20)], embs, cos)
+    assert len(groups) == 2
+
+
+def test_plan_event_keeps_representative_group_and_unembedded_articles():
+    embs = {"rep": [1.0, 0.0], "same": [0.99, 0.1], "other": [0.0, 1.0]}
+    members = [_m("rep", 1), _m("same", 1, 2), _m("other", 1, 3), {"id": "noemb", "published_at": None}]
+    keep, moves = plan_event(members, "rep", embs, cos)
+    assert sorted(m["id"] for m in keep) == ["noemb", "rep", "same"]
+    assert [[m["id"] for m in g] for g in moves] == [["other"]]
+
+
+def test_plan_event_nothing_to_split():
+    embs = {"rep": [1.0, 0.0], "same": [0.99, 0.1]}
+    assert plan_event([_m("rep", 1), _m("same", 1, 1)], "rep", embs, cos) == ([], [])

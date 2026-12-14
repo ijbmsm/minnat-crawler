@@ -13,8 +13,11 @@
 사건 임베딩은 대표 기사 본문으로 만들어서 글감이 다르다. 2번을 함께 봐야 글감 차이로
 멀쩡한 기사를 떼지 않는다. 지금 매처라면 둘 다 REJECT 미만인 기사는 붙지 않았다.
 
-뗀 기사는 새 사건 하나씩이 된다(create_event). 사안 묶음은 다음 수집 때
-storyline_discover 가 관계로 다시 묶는다.
+엉뚱한 기사가 하나라도 있는 사건은 기사 전체를 다시 나눈다(recluster). 행위자만 같다고
+두 달 치 대통령 동정 635건이 한 사건에 붙은 경우가 있어서, 하나씩 떼면 "순직 소방관 조문"
+기사 20건이 20개 사건으로 흩어진다. 시간 순으로 훑으며 7일 안의 묶음 중심과 0.70 이상이면
+그 묶음에 넣는다. 대표 기사가 든 묶음은 원래 사건에 남기고, 나머지 묶음은 새 사건이 된다.
+사안 묶음은 storyline_discover 가 관계로 다시 묶는다.
 
 되돌리기: --apply 시 rollback_split_<타임스탬프>.json 에 원래 매핑을 남긴다.
 옛 사건은 지우지 않는다.
@@ -60,6 +63,65 @@ def find_outliers(
         if s_event < threshold and s_rep < threshold:
             out.append((m, s_event, s_rep))
     return out
+
+
+JOIN_THRESHOLD = 0.70
+WINDOW_DAYS = 7
+
+
+def _ts(v) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def recluster(
+    members: list[dict],
+    embs: dict[str, list[float]],
+    cos,
+    join: float = JOIN_THRESHOLD,
+    window_days: int = WINDOW_DAYS,
+) -> list[list[dict]]:
+    """사건 하나의 기사를 같은 일끼리 다시 나눈다. 임베딩 없는 기사는 빼고 돌려준다.
+
+    시간 순으로 훑는다. 마지막 기사가 window_days 안인 묶음 가운데 중심과 가장 가까운 곳이
+    join 이상이면 거기 넣고, 아니면 새 묶음을 연다.
+    """
+    items = [m for m in members if m["id"] in embs and _ts(m.get("published_at"))]
+    items.sort(key=lambda m: _ts(m["published_at"]))
+    groups: list[dict] = []
+    for m in items:
+        e = embs[m["id"]]
+        t = _ts(m["published_at"])
+        best, best_s = None, -1.0
+        for g in groups:
+            if (t - g["last"]).total_seconds() > window_days * 86400:
+                continue
+            s = cos(e, g["sum"])
+            if s > best_s:
+                best, best_s = g, s
+        if best is not None and best_s >= join:
+            best["items"].append(m)
+            best["sum"] = [a + b for a, b in zip(best["sum"], e)]
+            best["last"] = t
+        else:
+            groups.append({"items": [m], "sum": list(e), "last": t})
+    return [g["items"] for g in groups]
+
+
+def plan_event(members, rep_id, embs, cos) -> tuple[list[dict], list[list[dict]]]:
+    """(원래 사건에 남길 기사, 새 사건으로 뺄 묶음들). 나눌 게 없으면 ([], [])."""
+    groups = recluster(members, embs, cos)
+    if len(groups) <= 1:
+        return [], []
+    keep = next((g for g in groups if any(m["id"] == rep_id for m in g)), None)
+    if keep is None:
+        return [], []
+    # 임베딩·날짜가 없어 나누지 못한 기사는 원래 사건에 그대로 둔다
+    placed = {m["id"] for g in groups for m in g}
+    keep = keep + [m for m in members if m["id"] not in placed]
+    return keep, [g for g in groups if g is not keep and not any(m["id"] == rep_id for m in g)]
 
 
 def _load(client):
@@ -115,42 +177,71 @@ def run(apply: bool) -> int:
         ev = c.get(EMBEDDING_COLUMN)
         ev = _parse_embedding(ev) if ev else None
         mem = [by_issue[i] for i in ids if i in by_issue]
-        for m, s_ev, s_rep in find_outliers(mem, ev, c.get("representative_issue_id"), embs, cosine_similarity):
-            plan.append((c, m, s_ev, s_rep))
+        rep = c.get("representative_issue_id")
+        if not find_outliers(mem, ev, rep, embs, cosine_similarity):
+            continue
+        keep, moves = plan_event(mem, rep, embs, cosine_similarity)
+        if moves:
+            plan.append((c, keep, moves))
 
-    print(f"뗄 기사 {len(plan)}건\n")
-    for c, m, s_ev, s_rep in sorted(plan, key=lambda p: p[2]):
-        print(f"  사건 {s_ev:.2f} · 대표 {s_rep:.2f}  [{c['id'][:8]}] {(c.get('summary') or '')[:40]}")
-        print(f"      ✂ {(m.get('title') or '')[:70]}")
+    n_moved = sum(len(g) for _, _, moves in plan for g in moves)
+    n_new = sum(len(moves) for _, _, moves in plan)
+    print(f"나눌 사건 {len(plan)}건 · 옮길 기사 {n_moved}건 · 새 사건 {n_new}건\n")
+    for c, keep, moves in sorted(plan, key=lambda p: -sum(len(g) for g in p[2])):
+        print(f"[{c['id'][:8]}] {(c.get('summary') or '')[:50]}  (남김 {len(keep)})")
+        print(f"    = {(keep[0].get('title') or '')[:60]}")
+        for g in sorted(moves, key=len, reverse=True):
+            print(f"    → {len(g):>3}  {(g[0].get('title') or '')[:60]}")
 
     if not apply:
-        print("\n실제로 떼려면: python split_mismatched_events.py --apply")
+        print("\n실제로 나누려면: python split_mismatched_events.py --apply")
         return 0
 
     rollback = []
-    touched: dict[str, int] = defaultdict(int)
-    for c, m, s_ev, s_rep in plan:
-        client.table("cluster_issues").delete().eq("cluster_id", c["id"]).eq("issue_id", m["id"]).execute()
-        new = create_event({**m, "headline": m.get("title") or ""}, embs[m["id"]])
-        if not new:
-            # 새 사건을 못 만들었으면 원래대로 돌린다 — 기사가 어느 사건에도 없으면 안 된다
-            client.table("cluster_issues").insert({"cluster_id": c["id"], "issue_id": m["id"]}).execute()
-            client.table("issues").update({"event_id": c["id"]}).eq("id", m["id"]).execute()
-            print(f"  [실패] {m['id'][:8]} 원래 사건에 그대로 둠")
-            continue
-        rollback.append({"issue_id": m["id"], "from": c["id"], "to": new["id"],
-                         "sim_event": round(s_ev, 3), "sim_rep": round(s_rep, 3)})
-        touched[c["id"]] += 1
+    for c, keep, moves in plan:
+        for g in moves:
+            for m in g:
+                client.table("cluster_issues").delete().eq("cluster_id", c["id"]).eq("issue_id", m["id"]).execute()
+            head = g[0]
+            new = create_event({**head, "headline": head.get("title") or ""}, embs[head["id"]])
+            if not new:
+                # 새 사건을 못 만들었으면 원래대로 돌린다 — 기사가 어느 사건에도 없으면 안 된다
+                for m in g:
+                    client.table("cluster_issues").insert({"cluster_id": c["id"], "issue_id": m["id"]}).execute()
+                    client.table("issues").update({"event_id": c["id"]}).eq("id", m["id"]).execute()
+                print(f"  [실패] {head['id'][:8]} 묶음은 원래 사건에 그대로 둠")
+                continue
+            for m in g[1:]:
+                client.table("cluster_issues").insert({"cluster_id": new["id"], "issue_id": m["id"]}).execute()
+                client.table("issues").update({"event_id": new["id"]}).eq("id", m["id"]).execute()
+            moved = [m["id"] for m in g]
+            client.table("issue_clusters").update(_stats(g)).eq("id", new["id"]).execute()
+            rollback.append({"from": c["id"], "to": new["id"], "issue_ids": moved})
 
-    for cid in touched:
-        n = len(client.table("cluster_issues").select("issue_id").eq("cluster_id", cid).execute().data)
-        client.table("issue_clusters").update({"issue_count": max(n, 1)}).eq("id", cid).execute()
+        upd = _stats(keep)
+        titles = {(m.get("title") or "").strip() for m in keep}
+        if (c.get("summary") or "").strip() not in titles:
+            rep = next(m for m in keep if m["id"] == c.get("representative_issue_id"))
+            upd["summary"] = (rep.get("title") or "")[:300]
+        client.table("issue_clusters").update(upd).eq("id", c["id"]).execute()
 
     path = f"rollback_split_{datetime.now():%Y%m%d_%H%M%S}.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(rollback, f, ensure_ascii=False, indent=1)
-    print(f"\n기사 {len(rollback)}건을 사건 {len(touched)}곳에서 뗌 · 되돌리기 정보: {path}")
+    print(f"\n사건 {len(plan)}곳을 나눔 · 새 사건 {len(rollback)}건 · 되돌리기 정보: {path}")
     return 0
+
+
+def _stats(items: list[dict]) -> dict:
+    times = sorted(t for t in (_ts(m.get("published_at")) for m in items) if t)
+    out = {
+        "issue_count": len(items),
+        "coverage_count": max(len({m.get("source_name") for m in items if m.get("source_name")}), 1),
+    }
+    if times:
+        out["first_reported_at"] = times[0].isoformat()
+        out["last_reported_at"] = times[-1].isoformat()
+    return out
 
 
 if __name__ == "__main__":
