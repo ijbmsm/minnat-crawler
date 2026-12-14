@@ -1,0 +1,53 @@
+name: 잘못 묶인 사건 기사 떼기
+
+# 수동 실행 전용. 임베딩이 "다른 사건"이라고 한 기사가 행위자만 같다고 붙어 있던 것을 뗀다
+# (event_matcher 수정 PR #52 이전에 쌓인 것). 돌리기 전에 issues.event_id·cluster_issues 를
+# 백업 테이블에 복사해 둘 것. apply 는 떼고 나서 바뀐 사안만 다시 쓴다.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run: 목록만 / apply: 떼고 바뀐 사안 다시 쓰기"
+        type: choice
+        options: [dry-run, apply]
+        default: dry-run
+
+# 사건·사안을 함께 건드리므로 크롤러와 같은 줄에 선다
+concurrency:
+  group: crawl
+  cancel-in-progress: false
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed_cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: .fastembed_cache
+          key: fastembed-${{ runner.os }}-paraphrase-multilingual-mpnet-base-v2
+      - name: 목록만
+        if: ${{ inputs.mode == 'dry-run' }}
+        run: python split_mismatched_events.py
+      - name: 떼기
+        if: ${{ inputs.mode == 'apply' }}
+        run: python split_mismatched_events.py --apply
+      - name: 바뀐 사안 다시 쓰기
+        if: ${{ inputs.mode == 'apply' }}
+        run: python storyline_builder.py --apply
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.mode == 'apply' }}
+        with:
+          name: rollback-split
+          path: rollback_split_*.json
