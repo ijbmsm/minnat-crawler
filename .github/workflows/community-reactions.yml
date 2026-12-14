@@ -5,9 +5,6 @@ on:
   schedule:
     # 매시간. 이미 본 글을 만나면 멈추므로 보통 쪽마다 한두 번만 읽는다
     - cron: '23 * * * *'
-  push:
-    branches: [claude/community-reactions]
-    paths: [community_reactions.py, .github/workflows/community-reactions.yml]
   workflow_dispatch:
     inputs:
       mode:
@@ -28,8 +25,7 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      # 가지에 올린 시험은 저장하지 않는다
-      MODE: ${{ inputs.mode || (github.event_name == 'push' && 'dry-run') || 'run' }}
+      MODE: ${{ inputs.mode || 'run' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
