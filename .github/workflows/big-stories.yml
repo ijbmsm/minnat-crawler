@@ -1,0 +1,48 @@
+name: 큰 이슈
+
+# 정치가 아닌 큰 이슈를 모아 흐름을 쓴다 (big_stories.py). 크롤러와 다른 테이블만 쓰므로 따로 돈다.
+on:
+  schedule:
+    # 피드가 몇 시간치만 주므로 매시간 쌓는다. 새 후보 판정은 묶음이 새로 생길 때만 (Haiku 몇 번)
+    - cron: '47 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run: 저장 / dry-run: 출력만 / calibrate: 문턱 측정 / probe: 피드 점검"
+        type: choice
+        options: [run, dry-run, calibrate, probe]
+        default: run
+
+concurrency:
+  group: big-stories
+  cancel-in-progress: false
+
+jobs:
+  big:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+      NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+      # calibrate 기준선 — 큰 일로 알려진 것과 작은 일을 같은 자로 잰다
+      CAL_QUERIES: "트럼프 관세|트럼프,관세;가자지구 휴전|가자지구;챗GPT|챗GPT;쿠팡 개인정보 유출|쿠팡,유출;신혼부부 통계|신혼부부"
+      MODE: ${{ inputs.mode || 'run' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_big_stories.py tests/test_storyline_flow.py
+      - name: 실행
+        run: |
+          case "$MODE" in
+            run) python big_stories.py run --apply ;;
+            dry-run) python big_stories.py run ;;
+            calibrate) python big_stories.py calibrate --judge 25 ;;
+            probe) python big_stories.py probe ;;
+          esac

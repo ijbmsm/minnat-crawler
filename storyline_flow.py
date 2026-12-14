@@ -99,7 +99,9 @@ SYSTEM = """너는 한국 정치 뉴스 편집자다. 한 사안에 묶인 기�
 - 사람이 쓴 신문 문장처럼. "~하는 상황이다", "~로 보인다", "~에 대한" 남발 금지.
 """
 
-OUTPUT_SCHEMA = {
+def build_schema(parties: list[str]) -> dict:
+    """흐름 출력 스키마. 소속 목록(parties)만 쓰임새마다 다르다 — 정치 사안은 정당, 큰 이슈는 기업·정부·전문가."""
+    return {
     "type": "object",
     "additionalProperties": False,
     "required": ["summary", "beats", "off_topic"],
@@ -119,7 +121,7 @@ OUTPUT_SCHEMA = {
                         "required": ["who", "party", "says"],
                         "properties": {
                             "who": {"type": "string"},
-                            "party": {"type": "string", "enum": PARTIES},
+                            "party": {"type": "string", "enum": parties},
                             "says": {"type": "string"},
                         },
                     },
@@ -137,7 +139,7 @@ OUTPUT_SCHEMA = {
                     "date": {"type": "string"},
                     "kind": {"type": "string", "enum": KINDS},
                     "who": {"type": "string"},
-                    "party": {"type": "string", "enum": PARTIES},
+                    "party": {"type": "string", "enum": parties},
                     "text": {"type": "string"},
                     "reacts_to": {"type": "integer"},
                     "sources": {"type": "array", "items": {"type": "string"}},
@@ -146,7 +148,10 @@ OUTPUT_SCHEMA = {
         },
         "off_topic": {"type": "array", "items": {"type": "string"}},
     },
-}
+    }
+
+
+OUTPUT_SCHEMA = build_schema(PARTIES)
 
 
 # ── 입력 정리 ────────────────────────────────────────────────────────────────
@@ -318,8 +323,10 @@ def _clean(text: str) -> str:
     return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
-def validate(raw: dict, rows: list[dict], positions: dict[str, str] | None = None) -> tuple[dict, list[str]]:
+def validate(raw: dict, rows: list[dict], positions: dict[str, str] | None = None,
+             parties: list[str] | None = None) -> tuple[dict, list[str]]:
     """모델 출력을 검사해 쓸 수 있는 흐름만 남긴다. (흐름, 고칠 점) 을 돌려준다."""
+    parties = parties or PARTIES
     by_sid = {r["_sid"]: r for r in rows}
     problems: list[str] = []
     wrong_titles = _title_checker(positions)
@@ -361,7 +368,7 @@ def validate(raw: dict, rows: list[dict], positions: dict[str, str] | None = Non
         if wrong:
             problems.append(f"'{wrong[0]}' — 이 사람은 대통령이 아니다")
             continue
-        party = b.get("party") if b.get("party") in PARTIES else "기타"
+        party = b.get("party") if b.get("party") in parties else "기타"
         # 행위자가 기사에 적힌 사람이면 기사에 적힌 소속을 믿는다
         for r in cited:
             if (r.get("actor_name") or "").strip() == who and norm_party(r.get("actor_party")):
@@ -401,7 +408,7 @@ def validate(raw: dict, rows: list[dict], positions: dict[str, str] | None = Non
         who = _clean(side.get("who", ""))
         says = _clean(side.get("says", ""))
         if who and says and who_grounded(who, all_rows):
-            sides.append({"who": who, "party": side.get("party") if side.get("party") in PARTIES else "기타",
+            sides.append({"who": who, "party": side.get("party") if side.get("party") in parties else "기타",
                           "says": says})
     what_date = ""
     try:
@@ -472,27 +479,27 @@ def _get_client():
     return _client
 
 
-def _request(model: str, prompt: str, max_tokens: int):
+def _request(model: str, prompt: str, max_tokens: int, system: str = SYSTEM, schema: dict | None = None):
     """스트리밍으로 받는다. 한도가 크면 SDK 가 비스트리밍 호출을 거절한다
     (2026-12-14 DMZ 사안: 24000 재시도가 "Streaming is required" 로 실패)."""
     from model_caps import json_output
     with _get_client().messages.stream(
         model=model,
         max_tokens=max_tokens,
-        system=SYSTEM,
+        system=system,
         messages=[{"role": "user", "content": prompt}],
-        output_config=json_output(OUTPUT_SCHEMA),
+        output_config=json_output(schema or OUTPUT_SCHEMA),
     ) as stream:
         return stream.get_final_message()
 
 
-def _call(prompt: str) -> dict | None:
+def _call(prompt: str, system: str = SYSTEM, schema: dict | None = None) -> dict | None:
     from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, text_of
     for max_tokens in (_MAX_TOKENS, _MAX_TOKENS_RETRY):
         try:
-            resp = _request(QUALITY_MODEL, prompt, max_tokens)
+            resp = _request(QUALITY_MODEL, prompt, max_tokens, system, schema)
             if is_refusal(resp):
-                resp = _request(QUALITY_FALLBACK_MODEL, prompt, max_tokens)
+                resp = _request(QUALITY_FALLBACK_MODEL, prompt, max_tokens, system, schema)
                 if is_refusal(resp):
                     print("  [flow] 거절")
                     return None
@@ -507,17 +514,22 @@ def _call(prompt: str) -> dict | None:
     return None
 
 
-def write_flow(title: str, articles: list[dict], positions: dict[str, str] | None = None) -> dict | None:
-    """기사 목록으로 흐름을 쓴다. 쓸 수 없으면 None — 호출부는 옛 flow 를 남긴다."""
+def write_flow(title: str, articles: list[dict], positions: dict[str, str] | None = None,
+               system: str = SYSTEM, parties: list[str] | None = None) -> dict | None:
+    """기사 목록으로 흐름을 쓴다. 쓸 수 없으면 None — 호출부는 옛 flow 를 남긴다.
+
+    system·parties 를 바꾸면 같은 검사(날짜·인물·근거 기사)로 다른 종류의 이야기를 쓴다
+    (big_stories.py 가 정치가 아닌 큰 이슈에 쓴다)."""
+    schema = build_schema(parties) if parties else OUTPUT_SCHEMA
     rows = prepare(articles)
     if len(rows) < 2:
         return None
     feedback = None
     for attempt in (1, 2):
-        raw = _call(build_prompt(title, rows, feedback))
+        raw = _call(build_prompt(title, rows, feedback), system, schema)
         if not isinstance(raw, dict):
             return None
-        flow, problems = validate(raw, rows, positions)
+        flow, problems = validate(raw, rows, positions, parties)
         proposed = len(raw.get("beats") or [])
         if is_usable(flow, problems, proposed):
             if problems:
