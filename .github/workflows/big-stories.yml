@@ -13,7 +13,7 @@ on:
         default: run
   push:
     branches: [claude/big-stories]   # 문턱 측정용 — 머지 전에 지운다
-    paths: [big_stories.py, .github/workflows/big-stories.yml]
+    paths: [big_stories.py, tests/test_big_stories.py, .github/workflows/big-stories.yml]
 
 concurrency:
   group: big-stories
