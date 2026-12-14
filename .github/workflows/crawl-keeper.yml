@@ -9,7 +9,10 @@ name: 크롤러 예약 보조
 #   2) 3시간 눈금(UTC 0·3·…·21시 17분)이면 전체 수집(crawl.yml)을,
 #      그 밖의 눈금이면 확정 뉴스 빠른 수집(breaking.yml)을 실행시킨다
 #      (2026-12-14 추가 — 한준호 장관 재가가 3시간 간격 때문에 늦게 실렸다)
-#   3) 자기 자신을 다시 실행시키고 끝난다
+#   3) 쟁점 토론 결론 확인(debate-refresh.yml)을 실행시킨다 — 그 파일의 cron 도
+#      실행을 만들지 않아서(2026-12-14 06:45 슬롯 빠짐) 여기서 30분마다 돌린다.
+#      바뀐 사안만 모델에 묻기 때문에 대부분은 바로 끝난다
+#   4) 자기 자신을 다시 실행시키고 끝난다
 # GITHUB_TOKEN 으로 보낸 workflow_dispatch 는 새 실행을 만든다(문서화된 예외).
 # 공개 저장소라 기다리는 시간은 비용이 없다. 사슬이 끊기면 아래 cron 이나
 # 수동 실행 한 번으로 다시 이어진다.
@@ -68,6 +71,14 @@ jobs:
           if [ "$busy" != "0" ]; then echo "전체 수집 진행 중 — 건너뜀"; exit 0; fi
           gh api -X POST "repos/$REPO/actions/workflows/breaking.yml/dispatches" -f ref=main
           echo "빠른 수집 실행시킴"
+      - name: 쟁점 토론 결론 확인
+        if: always()
+        run: |
+          busy=$(gh api "repos/$REPO/actions/workflows/debate-refresh.yml/runs?per_page=3" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$busy" != "0" ]; then echo "결론 확인 진행 중 — 건너뜀"; exit 0; fi
+          gh api -X POST "repos/$REPO/actions/workflows/debate-refresh.yml/dispatches" \
+            -f ref=main -f 'inputs[mode]=apply' || echo "결론 확인 실행 실패 (다음 눈금에 다시)"
       - name: 다음 대기 이어 붙이기
         if: always()
         run: gh api -X POST "repos/$REPO/actions/workflows/crawl-keeper.yml/dispatches" -f ref=main
