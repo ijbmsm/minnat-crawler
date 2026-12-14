@@ -65,7 +65,9 @@ def find_outliers(
     return out
 
 
-JOIN_THRESHOLD = 0.70
+# 묶음 안 기사들과의 **평균** 유사도. 중심과의 코사인을 쓰면 묶음이 커질수록 중심이 흐려져
+# 값이 부풀고, "이 대통령 ~" 동정 기사가 눈덩이처럼 한 묶음(103건)으로 뭉쳤다.
+JOIN_THRESHOLD = 0.62
 WINDOW_DAYS = 7
 
 
@@ -85,8 +87,8 @@ def recluster(
 ) -> list[list[dict]]:
     """사건 하나의 기사를 같은 일끼리 다시 나눈다. 임베딩 없는 기사는 빼고 돌려준다.
 
-    시간 순으로 훑는다. 마지막 기사가 window_days 안인 묶음 가운데 중심과 가장 가까운 곳이
-    join 이상이면 거기 넣고, 아니면 새 묶음을 연다.
+    시간 순으로 훑는다. 마지막 기사가 window_days 안인 묶음 가운데 기사들과의 평균 유사도가
+    가장 높은 곳이 join 이상이면 거기 넣고, 아니면 새 묶음을 연다.
     """
     items = [m for m in members if m["id"] in embs and _ts(m.get("published_at"))]
     items.sort(key=lambda m: _ts(m["published_at"]))
@@ -98,21 +100,21 @@ def recluster(
         for g in groups:
             if (t - g["last"]).total_seconds() > window_days * 86400:
                 continue
-            s = cos(e, g["sum"])
+            s = sum(cos(e, v) for v in g["vecs"]) / len(g["vecs"])
             if s > best_s:
                 best, best_s = g, s
         if best is not None and best_s >= join:
             best["items"].append(m)
-            best["sum"] = [a + b for a, b in zip(best["sum"], e)]
+            best["vecs"].append(e)
             best["last"] = t
         else:
-            groups.append({"items": [m], "sum": list(e), "last": t})
+            groups.append({"items": [m], "vecs": [e], "last": t})
     return [g["items"] for g in groups]
 
 
-def plan_event(members, rep_id, embs, cos) -> tuple[list[dict], list[list[dict]]]:
+def plan_event(members, rep_id, embs, cos, join: float = JOIN_THRESHOLD) -> tuple[list[dict], list[list[dict]]]:
     """(원래 사건에 남길 기사, 새 사건으로 뺄 묶음들). 나눌 게 없으면 ([], [])."""
-    groups = recluster(members, embs, cos)
+    groups = recluster(members, embs, cos, join=join)
     if len(groups) <= 1:
         return [], []
     keep = next((g for g in groups if any(m["id"] == rep_id for m in g)), None)
@@ -160,6 +162,11 @@ def run(apply: bool) -> int:
 
     client = get_client()
     multi, clusters, by_issue = _load(client)
+    only = _arg("--events")
+    only = {x.strip() for x in only.split(",") if x.strip()} if only else None
+    if only:
+        # 지정한 사건만 임베딩한다 — 전부 하면 러너 CPU 로 10분 가까이 걸린다
+        multi = {cid: ids for cid, ids in multi.items() if any(cid.startswith(x) for x in only)}
     print(f"기사 2건 이상인 사건 {len(multi)}건 검사")
 
     need = sorted({iid for ids in multi.values() for iid in ids if iid in by_issue})
@@ -172,6 +179,10 @@ def run(apply: bool) -> int:
     if "--dump" in sys.argv:
         _dump(multi, clusters, by_issue, need, vecs, _parse_embedding)
 
+    join = float(_arg("--join") or JOIN_THRESHOLD)
+    limit = int(_arg("--limit") or 0)
+    verbose = "--verbose" in sys.argv
+
     plan = []
     for cid, ids in multi.items():
         c = clusters.get(cid)
@@ -183,9 +194,14 @@ def run(apply: bool) -> int:
         rep = c.get("representative_issue_id")
         if not find_outliers(mem, ev, rep, embs, cosine_similarity):
             continue
-        keep, moves = plan_event(mem, rep, embs, cosine_similarity)
+        keep, moves = plan_event(mem, rep, embs, cosine_similarity, join=join)
         if moves:
             plan.append((c, keep, moves))
+
+    # 큰 것부터. --limit 으로 한 번에 몇 곳만 나눈다
+    plan.sort(key=lambda p: -sum(len(g) for g in p[2]))
+    if limit:
+        plan = plan[:limit]
 
     n_moved = sum(len(g) for _, _, moves in plan for g in moves)
     n_new = sum(len(moves) for _, _, moves in plan)
@@ -195,6 +211,9 @@ def run(apply: bool) -> int:
         print(f"    = {(keep[0].get('title') or '')[:60]}")
         for g in sorted(moves, key=len, reverse=True):
             print(f"    → {len(g):>3}  {(g[0].get('title') or '')[:60]}")
+            if verbose and len(g) > 1:
+                for m in g[1:]:
+                    print(f"            · {(m.get('title') or '')[:60]}")
 
     if not apply:
         print("\n실제로 나누려면: python split_mismatched_events.py --apply")
@@ -233,6 +252,13 @@ def run(apply: bool) -> int:
         json.dump(rollback, f, ensure_ascii=False, indent=1)
     print(f"\n사건 {len(plan)}곳을 나눔 · 새 사건 {len(rollback)}건 · 되돌리기 정보: {path}")
     return 0
+
+
+def _arg(name: str) -> str | None:
+    for a in sys.argv[1:]:
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return None
 
 
 def _dump(multi, clusters, by_issue, need, vecs, parse) -> None:

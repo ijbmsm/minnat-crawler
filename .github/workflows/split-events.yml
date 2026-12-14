@@ -11,6 +11,14 @@ on:
         type: choice
         options: [dry-run, apply]
         default: dry-run
+      events:
+        description: "이 사건 id(앞자리 가능, 쉼표로 여러 개)만. 비우면 전부"
+        type: string
+        default: ""
+      limit:
+        description: "큰 것부터 몇 곳만 (0 = 전부)"
+        type: string
+        default: "0"
 
 # 사건·사안을 함께 건드리므로 크롤러와 같은 줄에 선다
 concurrency:
@@ -25,6 +33,8 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      EVENTS: ${{ inputs.events }}
+      LIMIT: ${{ inputs.limit }}
       FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed_cache
     steps:
       - uses: actions/checkout@v4
@@ -39,15 +49,10 @@ jobs:
           key: fastembed-${{ runner.os }}-paraphrase-multilingual-mpnet-base-v2
       - name: 목록만
         if: ${{ inputs.mode == 'dry-run' }}
-        run: python split_mismatched_events.py --dump
-      - uses: actions/upload-artifact@v4
-        if: ${{ inputs.mode == 'dry-run' }}
-        with:
-          name: split-dump
-          path: split_dump.*
+        run: python split_mismatched_events.py "--events=$EVENTS" "--limit=$LIMIT" --verbose
       - name: 떼기
         if: ${{ inputs.mode == 'apply' }}
-        run: python split_mismatched_events.py --apply
+        run: python split_mismatched_events.py --apply "--events=$EVENTS" "--limit=$LIMIT"
       - name: 바뀐 사안 다시 쓰기
         if: ${{ inputs.mode == 'apply' }}
         run: python storyline_builder.py --apply
