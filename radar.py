@@ -966,6 +966,10 @@ def run(apply: bool) -> int:
         score = round((st or {}).get("score") or 0.0, 2) if st else round(0.5 * (issue.get("score") or 0), 2)
         upd = {"signals": sig, "status": status, "last_seen_at": _iso(last_seen), "score": score,
                "updated_at": _iso(now)}
+        # '처음 잡힘' 은 이 일의 낱말이 든 첫 신호·기사 시각이다. 묶음에 섞여 든 다른 제목의 시각이 아니라.
+        firsts = [_dt(x["at"]) for x in sig["spread"] if x.get("at")]
+        if firsts:
+            upd["first_seen_at"] = _iso(min(firsts))
         if score > (issue.get("peak_score") or 0):
             upd |= {"peak_score": score, "peak_at": _iso(now)}
         if not publishable(ev):
