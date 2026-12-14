@@ -343,7 +343,7 @@ def match_to_event(
             if actor and actor == only.get("actor_name"):
                 print(f"  [stage1] 임베딩 없음 — actor+category 단독 매칭: {only.get('summary', '')[:40]}")
                 return only
-        return stage3_llm_judgment(issue, candidates)
+        return stage3_llm_judgment(issue, [{"event": c, "similarity": 0.0} for c in candidates])
 
     # Stage 1: 룰 기반 필터
     candidates = stage1_rule_match(issue, active_events)
@@ -364,7 +364,13 @@ def match_to_event(
         return stage3_llm_judgment(issue, gray)
 
     # 후보 있었지만 embedding이 없는 경우 → Stage 1 매칭만으로 판단
-    # actor + category 일치 + 7일 이내면 같은 사건일 가능성 높음
+    # actor + category 일치 + 7일 이내면 같은 사건일 가능성 높음.
+    # ⚠ 후보에 임베딩이 **있는데** 여기 왔다면 임베딩이 "다른 사건"(REJECT 이하)이라고
+    # 판정한 것이다. 그걸 행위자만 같다고 붙이면 안 된다 — 2026-12-14 "한준호·강유정
+    # 장관 임명 재가" 기사가 "이 대통령, 부동산 투기 전담기구" 사건에 붙었다
+    # (같은 행위자 이재명·같은 분야 후보가 하나뿐이었다).
+    if any(c.get(EMBEDDING_COLUMN) for c in candidates):
+        return None
     if len(candidates) == 1:
         only = candidates[0]
         actor = issue.get("actor_name", "")
