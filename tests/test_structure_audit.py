@@ -61,8 +61,22 @@ def test_golden_fixture_is_well_formed_and_eval_counts(tmp_path):
         out = []
         for c in cands:
             p = gold[(anchor["id"], c["id"])]
-            out.append({"item": c, "kind": p["kind"] if p["label"] == "correct" else "none", "raw": {}})
+            ok = p["label"] == "correct"
+            out.append({"item": c, "kind": p["kind"] if ok else "none",
+                        "raw": {"relation": p["kind"] if ok else ("same" if p["label"] == "same_news" else "none")}})
         return out
     r = eval_golden("tests/fixtures/structure_golden.json", keep_correct, items)
     bad = sum(1 for p in data["links"] if p["label"] not in ("correct", "unsure"))
     assert r["errors_removed"] == f"{bad}/{bad}" and r["after_error_rate"] == 0
+    assert r["new_judge"]["error_rate"] == 0
+
+
+def test_rejudge_keeps_gate_drops_and_applies_same_none_and_flips():
+    old = [{"issue_id": "a", "related_id": x, "kind": "earlier"} for x in "bcde"]
+    items = {i: {"id": i, "title": i, "published_at": "2026-12-10T00:00:00Z"} for i in "abcde"}
+    said = {"b": ("none", "earlier"), "c": ("none", "same"), "d": ("other_side", "other_side"), "e": ("none", "none")}
+
+    def judge(anchor, cands):
+        return [{"item": c, "kind": said[c["id"]][0], "raw": {"relation": said[c["id"]][1]}} for c in cands]
+    changed = rejudge(old, items, judge)
+    assert sorted(ch["old"]["related_id"] for ch in changed) == ["c", "d", "e"]

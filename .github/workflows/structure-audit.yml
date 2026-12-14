@@ -1,7 +1,9 @@
 name: 구조 점검
 
 # 기사 연결·사건 묶음·사안 순서가 맞는지 잰다 (structure_audit.py).
-#   · 크롤이 끝날 때마다: 묶음 정합성을 고치고, 예전 기준으로 이은 연결만 다시 묻는다 (새로 생긴 것만이라 싸다)
+#   · 크롤이 끝날 때마다: 묶음 정합성을 고치고, 예전 기준으로 이은 연결만 다시 묻고,
+#     새로 들어온 기사 페이지에 뜨는 규칙 연결(겹치는 말로 이은 것)을 모델에게 한 번씩 확인받는다
+#   · 수동 backfill: 최근 30일 기사 페이지의 규칙 연결을 한 번에 확인받는다
 #   · 하루 한 번: 위 + 사건 묶음 LLM 표본 + 사이트가 실제로 보여 주는 연결 표본 채점
 #   · PR: 사람이 라벨 붙인 골든셋(tests/fixtures/structure_golden.json)과 보이는 연결 표본으로 채점만 한다 (DB 에 쓰지 않는다)
 # 결과는 structure_audit_runs 에 쌓이고, 로그의 METRICS 줄로도 볼 수 있다.
@@ -23,7 +25,7 @@ on:
       mode:
         description: 'measure = 재기만 · apply = 고치기까지'
         type: choice
-        options: [measure, apply]
+        options: [measure, apply, backfill]
         default: measure
 
 concurrency:
@@ -33,7 +35,7 @@ concurrency:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.mode == 'backfill' && 300 || 45 }}
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -45,7 +47,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        if: ${{ github.event_name != 'workflow_run' }}
         with:
           repository: ijbmsm/minnat
           path: site
@@ -54,7 +55,6 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
       - uses: actions/setup-node@v4
-        if: ${{ github.event_name != 'workflow_run' }}
         with:
           node-version: '22'
       - run: pip install -r requirements.txt
@@ -64,7 +64,19 @@ jobs:
           echo "GOLDEN_BEGIN"
           python structure_audit.py --eval tests/fixtures/structure_golden.json | tee golden.json
           echo "GOLDEN_END"
+      - name: 사이트에 뜨는 규칙 연결 확인받기
+        if: ${{ github.event_name == 'workflow_run' || github.event_name == 'pull_request' || inputs.mode == 'backfill' }}
+        run: |
+          set -e
+          case "$EVENT" in
+            workflow_run) sel="--hours 4"; apply="--apply" ;;
+            pull_request) sel="8"; apply="" ;;
+            *) sel="--days 30"; apply="--apply" ;;
+          esac
+          SITE_DIR="$GITHUB_WORKSPACE/site" node --experimental-strip-types tools/flow_dump.mjs $sel > pages.json
+          python relation_judge.py --shown pages.json $apply | tee shown_judge.log
       - name: 점검 (PR·수동 measure 는 재기만)
+        if: ${{ inputs.mode != 'backfill' }}
         run: |
           set -e
           args=""
@@ -76,7 +88,7 @@ jobs:
           esac
           python structure_audit.py $args | tee audit.log
       - name: 사이트가 보여 주는 연결 채점
-        if: ${{ github.event_name != 'workflow_run' }}
+        if: ${{ github.event_name != 'workflow_run' && inputs.mode != 'backfill' }}
         run: |
           SITE_DIR="$GITHUB_WORKSPACE/site" node --experimental-strip-types tools/flow_dump.mjs 25 > flow.json
           echo "SHOWN_BEGIN"
@@ -91,6 +103,8 @@ jobs:
             audit.log
             flow.json
             shown.json
+            flow.json.verdicts.json
+            shown_judge.log
             structure_audit_backup_*.json
           retention-days: 90
           if-no-files-found: ignore

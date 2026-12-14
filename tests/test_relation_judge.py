@@ -124,3 +124,24 @@ def test_same_report_is_not_linked_but_said_same():
     assert kind == "none" and why == "같은 일 다른 보도"
     row = row_of(a, {"item": b, "kind": kind, "raw": j, "dropped": why})
     assert row["said"] == "same" and row["kind"] == "none" and row["anchor_quote"] is None
+
+
+def test_run_shown_asks_each_rule_pair_once(tmp_path):
+    a = {"id": "a", "title": "A", "summary": "", "actor_name": "x", "published_at": "2026-12-10T00:00:00Z"}
+    b = {**a, "id": "b", "published_at": "2026-12-09T00:00:00Z"}
+    c = {**a, "id": "c", "published_at": "2026-12-11T00:00:00Z"}
+    pages = [
+        {"issue": a, "links": [{"kind": "earlier", "src": "rule", "item": b}, {"kind": "later", "src": "judged", "item": c}]},
+        {"issue": b, "links": [{"kind": "later", "src": "rule", "item": a}]},
+    ]
+    p = tmp_path / "flow.json"
+    p.write_text(json.dumps(pages))
+    asked = []
+
+    def fake(anchor, cands):
+        asked.append((anchor["id"], [x["id"] for x in cands]))
+        return [{"item": x, "kind": "other_side", "raw": {"relation": "other_side"}} for x in cands]
+
+    s = rj.run_shown(str(p), apply=False, workers=1, judge_fn=fake)
+    assert asked == [("a", ["b"])]          # 판정 연결은 묻지 않고, 반대쪽 페이지에서 같은 쌍을 다시 묻지 않는다
+    assert s["linked"]["other_side"] == 1 and s["moved_slot"] == 1

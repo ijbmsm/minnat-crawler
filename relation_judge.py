@@ -449,6 +449,77 @@ def eval_holdout(path: str) -> dict:
     return result
 
 
+# ── 사이트가 보여 주는 규칙 연결 확인 ─────────────────────────────────────
+#
+# 사이트는 판정이 없는 쌍도 '겹치는 말' 규칙으로 잇는다. 2026-12-14 사이트에 실제로 뜬 연결 25쪽 236개를
+# 채점했더니 56%가 틀렸다 (같은 일 다른 보도 31%, 다른 일 12%, 자리 틀림 10%, 앞뒤 뒤바뀜 3%) — 틀린 것은
+# 거의 다 판정을 거치지 않은 규칙 연결이었다. 그래서 크롤 뒤마다 새 기사 쪽에 뜨는 규칙 연결을 이 판정에
+# 한 번씩 통과시킨다. 결과는 같은 issue_relations 에 쌓이고, 사이트는 판정이 있는 쌍은 판정을 따른다
+# (none·same 이면 지우고, 관계가 다르면 판정 쪽 자리로 옮긴다).
+
+def run_shown(path: str, apply: bool, max_pages: int = 2000, workers: int = 4, judge_fn=None) -> dict:
+    """tools/flow_dump.mjs 출력(사이트가 보여 주는 연결)에서 판정 없는 규칙 연결을 판정한다."""
+    from concurrent.futures import ThreadPoolExecutor
+    pages = json.load(open(path, encoding="utf-8"))
+    judge_fn = judge_fn or judge
+    client = None
+    if apply:
+        from db import get_client
+        client = get_client()
+        if not table_ready(client):
+            return {"skipped": "no_table"}
+    slot = {"earlier": "earlier", "later": "later", "otherSide": "other_side"}
+    jobs, seen = [], set()
+    for page in pages[:max_pages]:
+        anchor = page["issue"]
+        rule = [l for l in page.get("links") or [] if l.get("src") == "rule"]
+        shown_as = {l["item"]["id"]: slot.get(l["kind"]) for l in rule}
+        # 같은 쌍을 두 쪽 페이지에서 두 번 묻지 않는다
+        cands = []
+        for l in rule:
+            key = frozenset((anchor["id"], l["item"]["id"]))
+            if key not in seen:
+                seen.add(key)
+                cands.append(l["item"])
+        if client is not None and cands:
+            done = _judged_pairs(client, anchor["id"], [c["id"] for c in cands])
+            cands = [c for c in cands if c["id"] not in done]
+        for i in range(0, len(cands), MAX_CANDIDATES):
+            jobs.append((anchor, cands[i:i + MAX_CANDIDATES], shown_as))
+
+    def one(job):
+        anchor, chunk, shown_as = job
+        try:
+            results = judge_fn(anchor, chunk)
+        except Exception as e:  # 한 기사 실패로 전체를 멈추지 않는다
+            print(f"judge failed {anchor['id']}: {e}", file=sys.stderr)
+            return job, []
+        if results and client is not None:
+            client.table("issue_relations").upsert([row_of(anchor, r) for r in results]).execute()
+        return job, results or []
+
+    stats = {"pages": len({j[0]["id"] for j in jobs}), "asked": 0, "linked": {k: 0 for k in KINDS},
+             "same": 0, "none": 0, "gated": 0, "kept_slot": 0, "moved_slot": 0}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for (anchor, chunk, shown_as), results in ex.map(one, jobs):
+            stats["asked"] += len(chunk) if results else 0
+            for r in results:
+                said = (r.get("raw") or {}).get("relation")
+                if r["kind"] in KINDS:
+                    stats["linked"][r["kind"]] += 1
+                    if r["kind"] == shown_as.get(r["item"]["id"]):
+                        stats["kept_slot"] += 1
+                    else:
+                        stats["moved_slot"] += 1
+                elif said == "same":
+                    stats["same"] += 1
+                elif said in KINDS:
+                    stats["gated"] += 1   # 관계라고는 했지만 문턱에서 떨어짐 — 사이트는 규칙 연결을 그대로 둔다
+                else:
+                    stats["none"] += 1
+    return stats
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="사건 관계 판정 (Sonnet 5.5)")
     p.add_argument("--days", type=int, default=14)
@@ -459,7 +530,12 @@ def main(argv=None) -> int:
     p.add_argument("--n", type=int, default=25)
     p.add_argument("--seed", type=int, default=20261213)
     p.add_argument("--eval", metavar="LABELED")
+    p.add_argument("--shown", metavar="FLOW_JSON", help="tools/flow_dump.mjs 출력의 규칙 연결을 판정")
+    p.add_argument("--workers", type=int, default=4)
     a = p.parse_args(argv)
+    if a.shown:
+        print("SHOWN_JUDGE " + json.dumps(run_shown(a.shown, a.apply, workers=a.workers), ensure_ascii=False))
+        return 0
     if a.dump_holdout:
         dump_holdout(a.dump_holdout, a.exclude, a.n, a.seed)
         return 0

@@ -1,7 +1,7 @@
 // 사이트 기사 페이지의 '앞뒤 흐름'에 실제로 뜨는 연결을 뽑는다 (구조 점검용, 읽기만).
 // 사이트 코드(src/lib/relations.ts)를 그대로 불러 data.ts getIssueFlow 와 같은 순서로 계산한다.
 //   SITE_DIR=../minnat node --experimental-strip-types tools/flow_dump.mjs 25 > flow.json
-// 인자: 최근 5일 기사 중 무작위로 뽑을 수 (기본 25). 결과는 structure_audit.py --judge-shown 이 채점한다.
+// 결과는 structure_audit.py --judge-shown 이 채점하고, relation_judge.py --shown 이 규칙 연결을 판정한다.
 const SITE = process.env.SITE_DIR || "../minnat";
 const { relateIssues, mergeJudged, queryTerms } = await import(`${SITE}/src/lib/relations.ts`);
 const BASE = process.env.SUPABASE_URL.replace(/\/$/, "") + "/rest/v1/";
@@ -45,13 +45,29 @@ async function flow(issue) {
   return mergeJudged(issue, relateIssues(issue, pool), judged);
 }
 
-const n = Number(process.argv[2] || 25);
-const since = new Date(Date.now() - 5 * 864e5).toISOString();
-const recent = await q(`issues?select=${COLS}&published_at=gte.${since}&actor_name=not.is.null&order=published_at.desc&limit=400`);
-// 고정 씨앗으로 섞는다 — 같은 날 다시 돌리면 같은 표본
-let seed = Number((process.env.SEED || new Date().toISOString().slice(0, 10).replace(/-/g, "")));
-const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-const pick = recent.map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).slice(0, n);
+// 고르는 법: 숫자 N → 최근 5일 기사 중 무작위 N개 (채점용)
+//            --hours H → 최근 H시간 안에 들어온 기사 전부 (크롤 뒤 확인용)
+//            --days D  → 최근 D일 기사 전부 (한 번 몰아서 확인)
+const arg = process.argv[2] || "25";
+let pick;
+if (arg === "--hours" || arg === "--days") {
+  const span = Number(process.argv[3]) * (arg === "--hours" ? 3600e3 : 864e5);
+  const col = arg === "--hours" ? "created_at" : "published_at";
+  const since = new Date(Date.now() - span).toISOString();
+  pick = [];
+  for (let off = 0; ; off += 1000) {
+    const page = await q(`issues?select=${COLS}&${col}=gte.${since}&order=${col}.desc&limit=1000&offset=${off}`);
+    pick.push(...page);
+    if (page.length < 1000) break;
+  }
+} else {
+  const since = new Date(Date.now() - 5 * 864e5).toISOString();
+  const recent = await q(`issues?select=${COLS}&published_at=gte.${since}&actor_name=not.is.null&order=published_at.desc&limit=400`);
+  // 고정 씨앗으로 섞는다 — 같은 날 다시 돌리면 같은 표본
+  let seed = Number(process.env.SEED || new Date().toISOString().slice(0, 10).replace(/-/g, ""));
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  pick = recent.map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).slice(0, Number(arg));
+}
 const out = [];
 for (const issue of pick) {
   const r = await flow(issue);

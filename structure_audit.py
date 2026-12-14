@@ -191,7 +191,10 @@ def rejudge(rows: list[dict], items: dict[str, dict], judge_fn) -> list[dict]:
             if o is None:
                 continue
             said = (res.get("raw") or {}).get("relation")
-            if res["kind"] != o["kind"]:
+            # 모델이 "같은 보도"·"관계 없음"이라고 했거나 다른 관계라고 확실히 한 것만 바꾼다.
+            # 관계라고는 했는데 확신·인용 문턱에서 떨어진 것은 그대로 둔다 — 2026-12-14 골든셋에서
+            # 그렇게 떨어진 12쌍은 전부 맞는 연결이었다.
+            if said in ("same", "none") or (res["kind"] in ("earlier", "later", "other_side") and res["kind"] != o["kind"]):
                 changed.append({"old": o, "new_kind": res["kind"], "said": said, "result": res})
     return changed
 
@@ -363,6 +366,11 @@ def bundles(client, use_llm: bool) -> dict:
 
 # ── 4. 사안 순서 ──────────────────────────────────────────────────────
 
+def _kst_day(ts: str) -> str:
+    t = _ts(ts)
+    return (t + timedelta(hours=9)).strftime("%Y-%m-%d") if t else (ts or "")[:10]
+
+
 def story_checks(stories: list[dict], article_dates: dict[str, str]) -> dict:
     """흐름(beats) 순서 검사. stories: [{id, flow}], article_dates: {issue_id: published_at}."""
     out_of_order, reacts_forward, no_source, after_sources, beats_total = [], [], [], [], 0
@@ -382,7 +390,8 @@ def story_checks(stories: list[dict], article_dates: dict[str, str]) -> dict:
             if not ids:
                 no_source.append(s["id"])
                 continue
-            src = [article_dates[x][:10] for x in ids if x in article_dates]
+            # 장면 날짜는 한국 시각이다 — 기사 시각(UTC)을 한국 날짜로 바꿔 비교한다
+            src = [_kst_day(article_dates[x]) for x in ids if x in article_dates]
             if src and (b.get("date") or "")[:10] > max(src):
                 after_sources.append(s["id"])
     return {"stories": len(stories), "beats": beats_total, "out_of_order": len(set(out_of_order)),
@@ -454,18 +463,30 @@ def eval_golden(path: str, judge_fn=None, items: dict[str, dict] | None = None) 
             got[(aid, r["item"]["id"])] = (r["kind"], (r.get("raw") or {}).get("relation"))
     bad = [p for p in pairs if p["label"] != "correct"]
     good = [p for p in pairs if p["label"] == "correct"]
-    removed = [p for p in bad if got.get((p["issue_id"], p["related_id"]), ("none",))[0] == "none"]
-    kept = [p for p in good if got.get((p["issue_id"], p["related_id"]), ("none",))[0] == p["kind"]]
+    def after(p):
+        """점검이 이 쌍에 남기는 것 — rejudge() 와 같은 규칙: same·none 이라고 답했으면 지우고,
+        다른 관계라고 확실히 했으면 그 관계로, 문턱에서 떨어졌으면 원래 연결을 둔다."""
+        kind, said = got.get((p["issue_id"], p["related_id"]), (p["kind"], None))
+        if said in ("same", "none"):
+            return "none"
+        return kind if kind != "none" else p["kind"]
+    removed = [p for p in bad if after(p) == "none"]
+    kept = [p for p in good if after(p) == p["kind"]]
+    raw_removed = [p for p in bad if got.get((p["issue_id"], p["related_id"]), ("none",))[0] == "none"]
+    raw_kept = [p for p in good if got.get((p["issue_id"], p["related_id"]), ("none",))[0] == p["kind"]]
     still_wrong = [{"a": items[p["issue_id"]]["title"][:40], "b": items[p["related_id"]]["title"][:40],
                     "label": p["label"], "now": got.get((p["issue_id"], p["related_id"]))}
                    for p in bad if p not in removed]
     lost = [{"a": items[p["issue_id"]]["title"][:40], "b": items[p["related_id"]]["title"][:40],
-             "was": p["kind"], "now": got.get((p["issue_id"], p["related_id"]))} for p in good if p not in kept]
+             "was": p["kind"], "now": got.get((p["issue_id"], p["related_id"]))} for p in good if after(p) != p["kind"]]
     out = {
         "before_error_rate": round(len(bad) / len(pairs), 3),
         "errors_removed": f"{len(removed)}/{len(bad)}",
         "correct_kept": f"{len(kept)}/{len(good)}",
         "after_error_rate": round((len(bad) - len(removed)) / max(1, len(bad) - len(removed) + len(kept)), 3),
+        # 새로 판정할 때(문턱 포함) — 새 연결에 적용되는 기준
+        "new_judge": {"errors_removed": f"{len(raw_removed)}/{len(bad)}", "correct_kept": f"{len(raw_kept)}/{len(good)}",
+                      "error_rate": round((len(bad) - len(raw_removed)) / max(1, len(bad) - len(raw_removed) + len(raw_kept)), 3)},
         "still_wrong": still_wrong, "lost": lost,
     }
     return out
@@ -499,7 +520,7 @@ def judge_shown(path: str) -> dict:
     import relation_judge
     pages = json.load(open(path, encoding="utf-8"))
     tally: dict[str, dict[str, int]] = {"rule": defaultdict(int), "judged": defaultdict(int)}
-    samples = []
+    samples, allv = [], []
     for p in pages:
         if not p.get("links"):
             continue
@@ -522,6 +543,8 @@ def judge_shown(path: str) -> dict:
         for i, l in enumerate(p["links"]):
             label = lab.get(f"c{i}", "correct")
             tally[l["src"]][label] += 1
+            allv.append({"src": l["src"], "slot": l["kind"], "label": label, "days": l.get("days"),
+                         "a": a["id"], "b": l["item"]["id"]})
             if label != "correct":
                 samples.append({"src": l["src"], "slot": l["kind"], "label": label,
                                 "a": a["title"][:40], "b": l["item"]["title"][:40]})
@@ -534,6 +557,8 @@ def judge_shown(path: str) -> dict:
     allc = tally["rule"].get("correct", 0) + tally["judged"].get("correct", 0)
     out["error_rate"] = round(1 - allc / alln, 3) if alln else None
     out["wrong"] = samples[:40]
+    with open(path + ".verdicts.json", "w", encoding="utf-8") as f:
+        json.dump(allv, f, ensure_ascii=False)
     return out
 
 
