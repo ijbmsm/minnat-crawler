@@ -759,7 +759,7 @@ def cleanup(client) -> None:
 def run(apply: bool) -> int:
     client = _client()
     if not has_tables(client):
-        print("community_* 테이블이 없다 — 037 마이그레이션을 먼저 적용한다")
+        print("community_* 테이블이 없다 — 038 마이그레이션(minnat 저장소)을 먼저 적용한다")
         return 1
     now = datetime.now(KST)
     storylines = active_storylines(client)
