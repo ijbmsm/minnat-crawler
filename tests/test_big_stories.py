@@ -60,12 +60,12 @@ def _arts(per_day: dict[str, int], outlets: int = 20):
 
 
 def test_measure_counts_window_and_active_days():
-    arts = _arts({"2026-12-01": 50, "2026-12-12": 40, "2026-12-13": 30, "2026-12-14": 3})
+    arts = _arts({"2026-12-01": 50, "2026-12-12": 40, "2026-12-13": 30, "2026-12-14": 2})
     major = {f"매체{i}" for i in range(10)}
     ev = bs.measure(arts, date(2026, 12, 14), major=major)
-    assert ev["articles"] == 73          # 12-01 은 창 밖
-    assert ev["major_articles"] == 37
-    assert ev["active_days"] == 2        # 14일은 주요 매체 기사가 1건뿐
+    assert ev["articles"] == 72          # 12-01 은 창 밖
+    assert ev["major_articles"] == 37    # 20 + 15 + 2
+    assert ev["active_days"] == 2        # 14일은 주요 매체 기사가 2건뿐
     assert ev["days"] == 3
     assert ev["major_outlets"] == 10
     assert ev["first"] == "2026-12-12" and ev["peak_day"] == "2026-12-12"
