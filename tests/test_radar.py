@@ -73,6 +73,7 @@ def test_cluster_joins_news_community_and_trend():
 
 
 def test_gate_rejects_single_board_chatter():
+    assert not rd.passes_gate({"news_outlets": 4, "boards": 0, "trend": None})
     st = {"news_outlets": 0, "boards": 1, "trend": None}
     assert not rd.passes_gate(st)
     assert rd.passes_gate({"news_outlets": 1, "boards": 2, "trend": None})
