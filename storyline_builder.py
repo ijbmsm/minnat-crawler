@@ -411,7 +411,7 @@ def pick_successor(group_issue_ids: set, shared_by_story: dict, totals: dict,
     """이 묶음이 이어받을 옛 사안. 겹치는 기사가 가장 많은 것.
 
     겹친 기사가 묶음의 절반 이상이거나 옛 사안 기사의 절반 이상이어야 한다.
-    내려간 사안은 **묶음의 절반 이상**을 덮을 때만 이어받는다 — 여러 사안을 쓸어 담았던
+    내려간 사안은 **양쪽 모두** 절반 이상 겹칠 때만 이어받는다 — 여러 사안을 쓸어 담았던
     잡동사니 사안이 작은 새 묶음을 집어삼키지 않게 (2026-12-14: 김지용 → "9~10월 정치 현안").
     """
     hidden = hidden or set()
@@ -421,7 +421,8 @@ def pick_successor(group_issue_ids: set, shared_by_story: dict, totals: dict,
         if sid in excluded or n <= best_n or n < 2:
             continue
         total = totals.get(sid) or n
-        ok = n >= need_group if sid in hidden else (n >= need_group or n >= ADOPT_MIN_SHARE * total)
+        half_group, half_story = n >= need_group, n >= ADOPT_MIN_SHARE * total
+        ok = (half_group and half_story) if sid in hidden else (half_group or half_story)
         if ok:
             best, best_n = sid, n
     return best
