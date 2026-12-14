@@ -526,6 +526,28 @@ def story_articles(client, apply: bool, days: float, backup: dict, judge_fn=None
     return m
 
 
+def eval_story_golden(path: str, judge_fn=None) -> dict:
+    """사람이 답을 붙인 사안 기사로 사안 판정을 채점한다 (놓친 것·잘못 내린 것)."""
+    judge_fn = judge_fn or judge_story
+    data = json.load(open(path, encoding="utf-8"))
+    m = {"articles": 0, "off": 0, "caught": 0, "missed": [], "wrongly_hidden": []}
+    for st in data["stories"]:
+        arts = [{"id": str(i), "title": a["title"]} for i, a in enumerate(st["articles"])]
+        picked = {a["id"] for a in story_offtopic_plan(st, arts, judge_fn)}
+        for i, a in enumerate(st["articles"]):
+            m["articles"] += 1
+            if a["off"]:
+                m["off"] += 1
+                if str(i) in picked:
+                    m["caught"] += 1
+                else:
+                    m["missed"].append(a["title"])
+            elif str(i) in picked:
+                m["wrongly_hidden"].append(a["title"])
+    m["recall"] = round(m["caught"] / max(1, m["off"]), 3)
+    return m
+
+
 # ── 평가: 사람이 라벨 붙인 연결 ─────────────────────────────────────────
 
 def golden_items(data: dict, client=None) -> dict[str, dict]:
@@ -689,12 +711,16 @@ def main() -> int:
     ap.add_argument("--stories-new-only", action="store_true", help="그 기간에 새 기사가 붙은 사안만")
     ap.add_argument("--stories-only", action="store_true", help="사안에 붙은 기사만 본다 (다른 점검은 건너뜀)")
     ap.add_argument("--eval")
+    ap.add_argument("--eval-stories")
     ap.add_argument("--judge-shown")
     ap.add_argument("--show-golden")
     args = ap.parse_args()
 
     if args.eval:
         print(json.dumps(eval_golden(args.eval), ensure_ascii=False, indent=1))
+        return 0
+    if args.eval_stories:
+        print(json.dumps(eval_story_golden(args.eval_stories), ensure_ascii=False, indent=1))
         return 0
     if args.show_golden:
         show_golden(args.show_golden)

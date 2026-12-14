@@ -19,6 +19,7 @@ on:
       - relation_judge.py
       - tools/flow_dump.mjs
       - tests/fixtures/structure_golden.json
+      - tests/fixtures/story_golden.json
       - .github/workflows/structure-audit.yml
   workflow_dispatch:
     inputs:
@@ -64,6 +65,7 @@ jobs:
         run: |
           echo "GOLDEN_BEGIN"
           python structure_audit.py --eval tests/fixtures/structure_golden.json | tee golden.json
+          python structure_audit.py --eval-stories tests/fixtures/story_golden.json | tee story_golden.json
           echo "GOLDEN_END"
       - name: 사이트에 뜨는 규칙 연결 확인받기
         if: ${{ github.event_name == 'workflow_run' || github.event_name == 'pull_request' || inputs.mode == 'backfill' }}
