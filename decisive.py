@@ -64,4 +64,4 @@ BREAKING_QUERIES = [
 ]
 
 # 인사 결과 — president_appointments.result 어휘와 맞춘다
-APPOINTMENT_RE = re.compile(r"임명안?\s*재가|임명(?:장|했|됐|돼)|지명\s*철회|자진\s*사퇴|사의\s*수용|경질")
+APPOINTMENT_RE = re.compile(r"임명안?\s*재가|임명(?:장|했|됐|돼|\s*강행)|지명\s*철회|자진\s*사퇴|사의\s*수용|경질")
