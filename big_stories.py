@@ -23,7 +23,11 @@
    - 기사가 BIG_DAY_MIN 건 이상 나온 날 ≥ BIG_MIN_DAYS (하루짜리 반짝 뉴스는 아니다)
    잰 값은 big_stories.evidence 에 남기고 화면에도 "기사 N건 · 언론사 M곳 · K일간" 으로 보인다.
 
-문턱은 2026-12-14 첫 측정(--calibrate 출력)에서 정했다. 바꾸면 이 주석과 테스트를 같이 고친다.
+문턱은 2026-12-14 측정(calibrate)에서 정했다. 바꾸면 이 주석과 테스트를 같이 고친다.
+  같은 자로 잰 기준선 (7일, 기사 · 주요 매체 기사 · 주요 매체 곳 · 보도된 날):
+    트럼프 관세 905·463·35·7  챗GPT 912·253·33·5  쿠팡 유출 175·62·22·7  가자지구 72·41·21·4  → 큰 이슈
+    신혼부부 통계(하루 발표) 23·16·9·1  HD현대중공업 감독 61·29·19·1  리트 시험지 52·37·25·1  → 아님(아직)
+    지자체 '그냥드림' 홍보 기사는 전체 241건이지만 대부분 지역지라 주요 매체 기준을 따로 둔다.
 
 ## 흐름
 
@@ -301,6 +305,20 @@ JUDGE_SCHEMA = {
         "anchors": {"type": "array", "items": {"type": "string"}},
     },
 }
+
+# 판정 모델이 정치를 사회로 잘못 넣는 일이 있었다 (2026-12-14: 대법원장 탄핵 대응 법관회의를 '사회' 로).
+# 묶음 제목의 40% 이상에 이 낱말이 있으면 모델 판정과 상관없이 정치로 본다.
+POLITICS_MARKERS = [
+    "탄핵", "특검", "국회", "의원", "대통령실", "여당", "야당", "여야", "정당", "공천", "선거", "청문",
+    "국정조사", "내란", "민주당", "국민의힘", "대법원장", "장관 후보", "원내대표", "당대표",
+]
+
+
+def politics_share(titles: list[str]) -> float:
+    if not titles:
+        return 0.0
+    return sum(any(m in t for m in POLITICS_MARKERS) for t in titles) / len(titles)
+
 
 _GENERIC_ANCHORS = {"정부", "논란", "사고", "사건", "발표", "한국", "국내", "정책", "대통령", "기업", "시장", "의혹", "속보"}
 
@@ -645,6 +663,8 @@ def run(apply: bool, limit: int, today: date | None = None) -> int:
             print(f"  · 한 가지 일이 아님 ({outs}곳): {g[0]['title'][:40]}")
             continue
         members = [g[i] for i in jd["members"]]
+        if politics_share([r["title"] for r in members]) >= 0.4:
+            jd["section"] = "정치"
         if jd["section"] in ("정치", "연예"):
             reason = "politics" if jd["section"] == "정치" else "entertainment"
             print(f"  · {jd['section']} — 뺌: {jd['title']}")
@@ -758,6 +778,8 @@ def calibrate(n_judge: int) -> int:
         if not jd:
             print(f"  · 한 가지 일 아님: {g[0]['title'][:40]}")
             continue
+        if politics_share([r["title"] for r in g]) >= 0.4:
+            jd["section"] = "정치"
         if jd["section"] in ("정치", "연예"):
             print(f"  · [{jd['section']}] {jd['title']}")
             continue

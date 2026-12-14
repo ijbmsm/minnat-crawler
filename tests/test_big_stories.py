@@ -128,3 +128,9 @@ def test_flow_schema_uses_groups():
     from storyline_flow import build_schema
     s = build_schema(bs.GROUPS)
     assert "기업" in s["properties"]["beats"]["items"]["properties"]["party"]["enum"]
+
+
+def test_politics_markers_override():
+    titles = ["서울중앙지법 부장판사회의, 대법원장 탄핵 대응 논의", "부장판사회의 정족수 미달", "법관들 탄핵소추 유감"]
+    assert bs.politics_share(titles) >= 0.4
+    assert bs.politics_share(["쿠팡 개인정보 유출 조사", "챗GPT 새 모델 공개"]) == 0
