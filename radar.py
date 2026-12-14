@@ -1143,6 +1143,31 @@ def preview(slug: str) -> int:
     return 0
 
 
+def rewrite(limit: int, apply: bool) -> int:
+    """설명 규칙이 바뀌었을 때(VERSION) 보이는 이슈를 한 번에 다시 쓴다. 기사·신호는 건드리지 않는다."""
+    client = _client()
+    rows = (client.table("radar_issues").select("*").eq("hidden", False).neq("status", "past")
+            .order("last_seen_at", desc=True).limit(200).execute().data or [])
+    todo = [r for r in rows if r.get("explain") and (r["explain"].get("version") or 1) < VERSION][:limit]
+    print(f"[radar] 다시 쓸 이슈 {len(todo)}")
+    now = _now()
+    for issue in todo:
+        arts = search_articles(issue["query"], issue["anchors"], now)
+        ex, arows, info = explain(issue["title"], arts, issue.get("section"), issue.get("explain"))
+        if not ex:
+            print(f"  [radar] 다시 쓰기 실패(예전 설명 유지): {issue['title']} {info['problems']}")
+            continue
+        print(f"  [radar] 다시 씀: {ex['headline']} · 인용 {len(ex.get('quotes') or [])} · 질문 {'있음' if ex.get('question') else '없음'}")
+        if apply:
+            client.table("radar_issues").update({
+                "explain": ex, "explained_at": _iso(now), "title": ex["headline"] or issue["title"],
+                "explain_count": (issue.get("explain_count") or 0) + 1, "updated_at": _iso(now),
+            }).eq("id", issue["id"]).execute()
+            save_articles(client, issue["id"], arows)
+    print(f"[radar] 비용 ${cost_usd()}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1151,11 +1176,16 @@ def main() -> int:
     r.add_argument("--apply", action="store_true")
     pv = sub.add_parser("preview", help="이슈 하나를 지금 규칙으로 다시 써서 출력만 한다")
     pv.add_argument("slug")
+    rw = sub.add_parser("rewrite", help="설명 규칙이 바뀐 뒤 보이는 이슈를 다시 쓴다")
+    rw.add_argument("--limit", type=int, default=30)
+    rw.add_argument("--apply", action="store_true")
     args = ap.parse_args()
     if args.cmd == "probe":
         return probe()
     if args.cmd == "preview":
         return preview(args.slug)
+    if args.cmd == "rewrite":
+        return rewrite(args.limit, args.apply)
     return run(args.apply)
 
 
