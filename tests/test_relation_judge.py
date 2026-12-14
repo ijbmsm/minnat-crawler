@@ -113,3 +113,14 @@ def test_schema_is_strict():
     item = rj.OUTPUT_SCHEMA["properties"]["links"]["items"]
     assert item["additionalProperties"] is False
     assert set(item["required"]) == set(item["properties"])
+
+
+def test_same_report_is_not_linked_but_said_same():
+    from relation_judge import accept, row_of
+    a = {"id": "a", "title": "대통령, 순방 중 장관 임명 재가", "summary": "", "published_at": "2026-12-14T01:00:00Z"}
+    b = {"id": "b", "title": "청문보고서 채택 4시간 만에 장관 임명", "summary": "", "published_at": "2026-12-14T02:00:00Z"}
+    j = {"relation": "same", "confidence": "high", "anchor_quote": "임명 재가", "other_quote": "장관 임명", "why": "같은 임명 보도"}
+    kind, why = accept(a, b, j)
+    assert kind == "none" and why == "같은 일 다른 보도"
+    row = row_of(a, {"item": b, "kind": kind, "raw": j, "dropped": why})
+    assert row["said"] == "same" and row["kind"] == "none" and row["anchor_quote"] is None

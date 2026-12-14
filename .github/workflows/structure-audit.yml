@@ -1,0 +1,96 @@
+name: 구조 점검
+
+# 기사 연결·사건 묶음·사안 순서가 맞는지 잰다 (structure_audit.py).
+#   · 크롤이 끝날 때마다: 묶음 정합성을 고치고, 예전 기준으로 이은 연결만 다시 묻는다 (새로 생긴 것만이라 싸다)
+#   · 하루 한 번: 위 + 사건 묶음 LLM 표본 + 사이트가 실제로 보여 주는 연결 표본 채점
+#   · PR: 사람이 라벨 붙인 골든셋(tests/fixtures/structure_golden.json)과 보이는 연결 표본으로 채점만 한다 (DB 에 쓰지 않는다)
+# 결과는 structure_audit_runs 에 쌓이고, 로그의 METRICS 줄로도 볼 수 있다.
+on:
+  workflow_run:
+    workflows: ["민낯 크롤러"]
+    types: [completed]
+  schedule:
+    - cron: '5 18 * * *'   # KST 03:05
+  pull_request:
+    paths:
+      - structure_audit.py
+      - relation_judge.py
+      - tools/flow_dump.mjs
+      - tests/fixtures/structure_golden.json
+      - .github/workflows/structure-audit.yml
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'measure = 재기만 · apply = 고치기까지'
+        type: choice
+        options: [measure, apply]
+        default: measure
+
+concurrency:
+  group: structure-audit-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      NAVER_CLIENT_ID: x
+      NAVER_CLIENT_SECRET: x
+      EVENT: ${{ github.event_name }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: ${{ github.event_name != 'workflow_run' }}
+        with:
+          repository: ijbmsm/minnat
+          path: site
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - uses: actions/setup-node@v4
+        if: ${{ github.event_name != 'workflow_run' }}
+        with:
+          node-version: '22'
+      - run: pip install -r requirements.txt
+      - name: 골든셋 채점 (PR)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          echo "GOLDEN_BEGIN"
+          python structure_audit.py --eval tests/fixtures/structure_golden.json | tee golden.json
+          echo "GOLDEN_END"
+      - name: 점검 (PR·수동 measure 는 재기만)
+        run: |
+          set -e
+          args=""
+          case "$EVENT" in
+            workflow_run) args="--llm --apply --source crawl" ;;
+            schedule) args="--llm --bundles-llm --apply --source daily" ;;
+            workflow_dispatch) if [ "$MODE" = "apply" ]; then args="--llm --bundles-llm --apply --source manual"; else args="--bundles-llm"; fi ;;
+            pull_request) args="--bundles-llm" ;;
+          esac
+          python structure_audit.py $args | tee audit.log
+      - name: 사이트가 보여 주는 연결 채점
+        if: ${{ github.event_name != 'workflow_run' }}
+        run: |
+          SITE_DIR="$GITHUB_WORKSPACE/site" node --experimental-strip-types tools/flow_dump.mjs 25 > flow.json
+          echo "SHOWN_BEGIN"
+          python structure_audit.py --judge-shown flow.json | tee shown.json
+          echo "SHOWN_END"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: structure-audit
+          path: |
+            golden.json
+            audit.log
+            flow.json
+            shown.json
+            structure_audit_backup_*.json
+          retention-days: 90
+          if-no-files-found: ignore

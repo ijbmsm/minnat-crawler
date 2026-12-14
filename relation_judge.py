@@ -15,6 +15,9 @@
   2. 확신(confidence)이 low 면 잇지 않는다 (high·medium 만 잇는다).
   3. 날짜 방향이 맞아야 한다. "앞선 원인" 인데 날짜가 뒤면 버린다.
 
+같은 일을 다룬 다른 매체 기사는 same 으로 따로 답하게 한다 (2026-12-14: 판정 연결 165개 중 48개가
+같은 날 같은 일 보도를 앞뒤·반론으로 이은 것이었다 — 고르는 칸에 '같은 일'이 없었기 때문이다).
+
 판정 결과는 `issue_relations` 에 쌓는다(minnat `supabase/032-issue-relations.sql`).
 잇지 않기로 한 쌍도 kind='none' 으로 남긴다 — 다음 실행에서 같은 쌍을 다시 묻지 않는다.
 
@@ -44,6 +47,10 @@ MIN_QUOTE = 4             # 인용이 이보다 짧으면 근거로 치지 않�
 
 KINDS = ("earlier", "later", "other_side")
 
+# 판정 기준 표시 — issue_relations.model 에 붙는다. structure_audit.py 는 이 표시가 없는
+# (예전 기준으로 판정한) 이은 쌍만 다시 묻는다.
+PROMPT_TAG = "#same"
+
 # 2026-12-13 새 표본(규칙과 겹치지 않는 25개, 234쌍)에서 잰 값:
 #   high 만     → 정밀 10/10, 재현 10/25
 #   high+medium → 정밀 18/19, 재현 18/25  (틀린 1건은 '반론'과 '다음 단계'를 헷갈린 것)
@@ -54,11 +61,16 @@ ACCEPT_CONFIDENCE = ("high", "medium")
 SYSTEM = """한국 정치 기사 기록 서비스의 편집자다. 기준 기사 하나와 후보 기사 여러 개를 받는다.
 후보마다 기준 기사와 **같은 일의 앞뒤인지** 판정한다.
 
-관계는 넷 중 하나다.
+관계는 다섯 중 하나다.
+- same: 후보가 기준 기사와 **같은 일을 다룬 다른 보도**다. 같은 결정·발언·사건을 매체나 표현만 바꿔 쓴 기사.
+  예) "대통령, 순방 중 장관 임명 재가" 와 "청문보고서 채택 4시간 만에 장관 임명" — 둘 다 임명 재가 보도다.
+  같은 보도는 앞뒤도 반론도 아니다. 한쪽이 반응 몇 줄을 덧붙였어도 중심이 같은 일이면 same 이다.
 - earlier: 후보가 기준 기사가 생긴 **원인이거나 바로 앞 단계**다. 예) 발언 → (기준) 그 발언에 대한 징계.
+  같은 절차의 다른 단계는 다른 일이다. 예) 청문보고서 채택 → (기준) 임명 재가 는 earlier.
 - later: 후보가 기준 기사의 **결과이거나 다음 단계**다. 예) (기준) 고발 → 수사 결과 불송치.
 - other_side: 같은 일을 두고 **다른 사람·다른 쪽이 낸 반응·반론**이다. 예) (기준) 여당 대표 발언 → 야당 대변인 반박.
-- none: 위 셋이 아니다. 같은 사람이 같은 시기에 한 **다른 일**은 none 이다.
+  반응을 낸 사람이 기준 기사의 주인공과 같으면 other_side 가 아니다.
+- none: 위 넷이 아니다. 같은 사람이 같은 시기에 한 **다른 일**은 none 이다.
   같은 당·같은 위원회·같은 법안 이름이 우연히 나오는 것만으로는 none 이다.
 
 규칙
@@ -83,7 +95,7 @@ OUTPUT_SCHEMA = {
                 "required": ["id", "relation", "confidence", "anchor_quote", "other_quote", "why"],
                 "properties": {
                     "id": {"type": "string"},
-                    "relation": {"type": "string", "enum": ["earlier", "later", "other_side", "none"]},
+                    "relation": {"type": "string", "enum": ["same", "earlier", "later", "other_side", "none"]},
                     "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                     "anchor_quote": {"type": "string"},
                     "other_quote": {"type": "string"},
@@ -161,6 +173,9 @@ def _days_between(anchor: dict, other: dict) -> int | None:
 def accept(anchor: dict, other: dict, judged: dict) -> tuple[str, str | None]:
     """판정 하나를 받아들일지. (kind, 버린 이유) — 버리면 kind 는 'none'."""
     rel = judged.get("relation")
+    if rel == "same":
+        # 같은 일 다른 보도 — 잇지 않는다. said='same' 으로 남아 사이트가 같은 소식으로 묶는다
+        return "none", "같은 일 다른 보도"
     if rel not in KINDS:
         return "none", None
     if judged.get("confidence") not in ACCEPT_CONFIDENCE:
@@ -297,7 +312,7 @@ def row_of(anchor: dict, result: dict) -> dict:
         # 사이트는 이 쌍을 겹치는 말 규칙이 이었더라도 지운다 (게이트에서 버린 것과 구분하려고 따로 둔다)
         "said": raw.get("relation"),
         "confidence": raw.get("confidence"),
-        "model": MODEL,
+        "model": MODEL + PROMPT_TAG,
     }
 
 
