@@ -177,3 +177,14 @@ def test_story_articles_hides_offtopic_and_records_it():
     db["writes"].clear()
     sa.story_articles(_Client(db), False, 1, {}, judge_fn=lambda *a: [1])
     assert db["writes"] == []
+
+
+def test_story_golden_fixture_scores():
+    from structure_audit import eval_story_golden
+    data = json.load(open("tests/fixtures/story_golden.json", encoding="utf-8"))
+    offs = {a["title"] for st in data["stories"] for a in st["articles"] if a["off"]}
+    perfect = eval_story_golden("tests/fixtures/story_golden.json",
+                                judge_fn=lambda t, b, titles: [i for i, x in enumerate(titles) if x in offs])
+    assert perfect["recall"] == 1.0 and perfect["wrongly_hidden"] == []
+    none = eval_story_golden("tests/fixtures/story_golden.json", judge_fn=lambda *a: [])
+    assert none["caught"] == 0 and len(none["missed"]) == none["off"] == 8
