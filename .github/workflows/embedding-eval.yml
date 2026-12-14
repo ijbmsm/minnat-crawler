@@ -26,3 +26,4 @@ jobs:
           cache: 'pip'
       - run: pip install -r requirements.txt "fastembed>=0.9,<1" "onnxruntime>=1.23"
       - run: python embedding_eval.py --pairs 240
+      - run: python embedding_eval.py --pairs 300 --hard --models "sentence-transformers/paraphrase-multilingual-mpnet-base-v2,intfloat/multilingual-e5-large,Qwen/Qwen3-Embedding-0.6B-Q,google/embeddinggemma-300m"

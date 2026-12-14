@@ -70,7 +70,7 @@ def _day(e):
     return datetime.fromisoformat((e["first_reported_at"] or "1970-01-01")[:19])
 
 
-def sample_pairs(events, n, seed):
+def sample_pairs(events, n, seed, hard=False):
     """같은 인물 · 7일 이내. 인물이 없으면 같은 카테고리 · 3일 이내."""
     rng = random.Random(seed)
     pairs = []
@@ -87,7 +87,16 @@ def sample_pairs(events, n, seed):
                 elif not actor and gap <= 3 and a.get("category") == b.get("category"):
                     pairs.append((a, b))
     rng.shuffle(pairs)
-    return pairs[:n]
+    if not hard:
+        return pairs[:n]
+    # 어려운 쌍: 글자 3-gram 유사도 상위 25% 후보에서 뽑는다 — 무작위 표본엔 같은 사건이
+    # 6/240 뿐이라 임계값을 정하기에 양성이 너무 적다
+    pos = {e["id"]: i for i, e in enumerate(events)}
+    ng = char_ngram_vectors([e["text"] for e in events])
+    scored = sorted(pairs, key=lambda ab: -_sparse_cos(ng[pos[ab[0]["id"]]], ng[pos[ab[1]["id"]]]))
+    top = scored[: max(n, len(scored) // 4)]
+    rng.shuffle(top)
+    return top[:n]
 
 
 SYSTEM = ("한국 정치 뉴스의 두 사건 제목·요약을 보고, 같은 현실 사건(같은 행위, 같은 발언, "
@@ -205,12 +214,13 @@ def main():
     ap.add_argument("--pairs", type=int, default=200)
     ap.add_argument("--seed", type=int, default=20261214)
     ap.add_argument("--models", default=",".join(CANDIDATES))
+    ap.add_argument("--hard", action="store_true", help="글자 유사도 상위 쌍에서 표본 (양성 늘리기)")
     args = ap.parse_args()
 
     client = get_client()
     events = load_events(client)
     print(f"[data] 사건 {len(events)}건 · OpenAI 벡터 있는 사건 {sum(e['openai'] is not None for e in events)}건")
-    pairs = sample_pairs(events, args.pairs, args.seed)
+    pairs = sample_pairs(events, args.pairs, args.seed, hard=args.hard)
     labels = label_pairs(pairs)
     keep = [k for k in range(len(pairs)) if k in labels]
     ys = [labels[k] for k in keep]
