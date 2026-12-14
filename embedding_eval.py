@@ -229,7 +229,22 @@ def main():
     pos = {e["id"]: i for i, e in enumerate(events)}
     results = []
 
+    def cutoffs(sims):
+        """MATCH 후보: 그 이상에서 정밀도 ≥ 0.95 인 가장 낮은 값.
+        REJECT 후보: 그 이하에 같은 사건이 하나도 없는 가장 높은 값."""
+        order = sorted(zip(sims, ys), key=lambda t: -t[0])
+        match = None
+        tp = fp = 0
+        for s_, y in order:
+            tp += y; fp += 1 - y
+            if tp and tp / (tp + fp) >= 0.95:
+                match = s_
+        pos_min = min((s_ for s_, y in zip(sims, ys) if y), default=None)
+        return match, pos_min
+
     def report(name, sims, overlap, extra=""):
+        m_, r_ = cutoffs(sims)
+        extra = f"{extra} · MATCH≥{m_ if m_ is None else round(m_, 3)} · 양성최저 {r_ if r_ is None else round(r_, 3)}"
         a = auc(sims, ys)
         f, t = best_f1(sims, ys)
         results.append({"method": name, "auc": round(a, 3), "f1": round(f, 3),
