@@ -20,16 +20,21 @@ on:
         type: string
         default: "0"
 
-# apply 는 사건·사안을 함께 건드리므로 크롤러와 같은 줄에 선다.
-# dry-run 은 읽기만 하므로 따로 선다 — 같은 줄에 서면 기다리다 다른 수집에 밀려 취소된다.
-concurrency:
-  group: ${{ inputs.mode == 'apply' && 'crawl' || 'split-dry' }}
-  cancel-in-progress: false
-
+# 줄 서기는 잡마다 따로 한다 (2026-12-14).
+#  - 떼기(apply): 사건을 옮기므로 크롤러와 같은 줄(crawl)에 선다. 몇 분이면 끝난다.
+#  - 사안 다시 쓰기: 한 편에 몇 분씩, 수십 편이면 한 시간이 넘는다. 이걸 crawl 줄에
+#    세우면 30분마다 도는 확정 뉴스 수집과 정기 수집이 그만큼 밀려 사이트가 멈춘 듯
+#    보인다. 그래서 따로 선다. 같은 묶음을 두 실행이 동시에 만들면
+#    _upsert_story 가 group_key 로 다시 찾아 갱신하므로 중복이 생기지 않는다.
+#  - 미리보기(dry-run)는 읽기만 하므로 따로 선다.
+# 앞으로 대량 다시 쓰기도 이 구조를 따른다.
 jobs:
   split:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 60
+    concurrency:
+      group: ${{ inputs.mode == 'apply' && 'crawl' || 'split-dry' }}
+      cancel-in-progress: false
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -54,11 +59,35 @@ jobs:
       - name: 떼기
         if: ${{ inputs.mode == 'apply' }}
         run: python split_mismatched_events.py --apply "--events=$EVENTS" "--limit=$LIMIT"
-      - name: 바뀐 사안 다시 쓰기
-        if: ${{ inputs.mode == 'apply' }}
-        run: python storyline_builder.py --apply
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.mode == 'apply' }}
         with:
           name: rollback-split
           path: rollback_split_*.json
+
+  rebuild:
+    needs: split
+    if: ${{ inputs.mode == 'apply' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    concurrency:
+      group: storyline-bulk
+      cancel-in-progress: false
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed_cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: .fastembed_cache
+          key: fastembed-${{ runner.os }}-paraphrase-multilingual-mpnet-base-v2
+      - name: 바뀐 사안 다시 쓰기
+        run: python storyline_builder.py --apply
