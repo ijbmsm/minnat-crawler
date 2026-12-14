@@ -16,10 +16,9 @@
   - 언론사 RSS 11곳: big_stories.FEEDS 와 같다.
   - 위키백과 많이 본 문서(어제): Wikimedia 공개 API. 확인용으로만 쓴다.
   - 커뮤니티 인기글 첫 쪽 — robots 가 허용한 곳만, 쪽 하나, 2초 간격:
-      AI 처리 허용(robots 가 AI 봇을 막지 않음): 루리웹 베스트, 보배드림 베스트, 뽐뿌 HOT, 82쿡 자유, 인벤 오픈이슈
-      셈만(robots 가 AI 봇을 막음 → 제목을 모델에 넣지 않고 낱말 맞추기로 글 수만 센다):
-        더쿠 HOT, 인스티즈 HOT, 디시 실시간 베스트
-  - 뺀 곳: 네이버·네이트 뉴스 랭킹과 네이트판·클리앙 추천글(robots 차단), 오늘의유머(봇 차단 403),
+      루리웹 베스트, 보배드림 베스트, 뽐뿌 HOT, 82쿡 자유, 인벤 오픈이슈 (robots 가 AI 봇을 막지 않는 곳)
+  - 뺀 곳: 더쿠·인스티즈·디시(robots 가 AI 봇을 막고 약관상 자동 수집 여부를 확인하지 못해 아예 읽지 않는다, 2026-12-14),
+    네이버·네이트 뉴스 랭킹과 네이트판·클리앙 추천글(robots 차단), 오늘의유머(봇 차단 403),
     SLR클럽(응답 없음), 와이고수(목록이 스크립트로만 그려짐), 에펨코리아·엠팍(robots 차단, community_reactions 조사),
     네이버 데이터랩(지금 키에 권한 없음 — 사용자가 네이버 개발자센터에서 켜야 함),
     유튜브 인기 동영상(API 키 필요 — 사용자가 만들 일), X(유료).
@@ -79,7 +78,8 @@ SECTIONS = ["정치", "경제", "사회", "IT·과학", "국제", "생활·문�
 SECTION_SLUG = {"정치": "politics", "경제": "economy", "사회": "society", "IT·과학": "tech", "국제": "world",
                 "생활·문화": "life", "재난·사고": "disaster", "연예": "culture", "스포츠": "sports"}
 
-# 커뮤니티 인기글. post 는 글 주소 모양(목록의 다른 링크와 가른다). ai=False 는 셈만.
+# 커뮤니티 인기글. post 는 글 주소 모양(목록의 다른 링크와 가른다).
+# robots 가 AI 봇을 막는 곳은 셈만 하려고 해도 아예 넣지 않는다(더쿠·인스티즈·디시를 2026-12-14 뺌).
 BOARDS: dict[str, dict] = {
     "ruliweb": {"name": "루리웹", "url": "https://bbs.ruliweb.com/best/all", "ai": True,
                 "post": r"/best/board/\d+/read/\d+", "base": "https://bbs.ruliweb.com"},
@@ -91,12 +91,6 @@ BOARDS: dict[str, dict] = {
                "post": r"read\.php\?bn=15&(?:amp;)?num=\d+", "base": "https://www.82cook.com/entiz/"},
     "inven": {"name": "인벤", "url": "https://www.inven.co.kr/board/webzine/2097", "ai": True,
               "post": r"/board/webzine/2097/\d+", "base": "https://www.inven.co.kr"},
-    "theqoo": {"name": "더쿠", "url": "https://theqoo.net/hot", "ai": False,
-               "post": r"^/hot/\d+$", "base": "https://theqoo.net"},
-    "instiz": {"name": "인스티즈", "url": "https://www.instiz.net/hot.htm", "ai": False,
-               "post": r"instiz\.net/pt/\d+", "base": ""},
-    "dcbest": {"name": "디시", "url": "https://gall.dcinside.com/board/lists/?id=dcbest", "ai": False,
-               "post": r"/board/view/\?id=dcbest&(?:amp;)?no=\d+", "base": "https://gall.dcinside.com"},
 }
 # 공지·고정글처럼 매번 보이는 제목은 감지에서 뺀다
 _BOARD_NOISE = re.compile(r"공지|이용\s*(안내|규칙)|규정|비밀번호|당부|무단\s*게재|이벤트|광고|필독")
@@ -131,11 +125,6 @@ def clean_board_title(source: str, text: str) -> str:
         t = re.sub(r"^\d+\s+", "", t)                      # 순위
     if source == "inven":
         t = re.sub(r"^\[?(유머|감동|계층|연예|이슈|기타|정보|게임)\]?\s+", "", t)
-    if source == "instiz":
-        t = re.sub(r"^\d*\s*(정보·기타|이슈·소식|유머·감동|일상|연예)\s*(-->)?\s*", "", t)
-        t = re.sub(r"\s+\d+\s+\??\d{1,2}:\d{2}\s+l\s+조회.*$", "", t)  # 댓글 수·시각·조회
-    if source == "dcbest":
-        t = re.sub(r"^\[[^\]]{1,8}갤\]\s*", "", t)
     t = re.sub(r"\s*\(\d+\)\s*$", "", t)                   # 댓글 수
     t = re.sub(r"\s+\d{1,4}$", "", t)
     return t.strip()
@@ -160,7 +149,7 @@ def parse_board(source: str, html: str) -> list[dict]:
         if len(title) < 6 or not re.search(r"[가-힣A-Za-z]", title) or _BOARD_NOISE.search(title):
             continue
         url = href if href.startswith("http") else cfg["base"] + (href if href.startswith("/") or cfg["base"].endswith("/") else "/" + href)
-        url = re.sub(r"[?&](m|t|page|_dcbest)=[^&]*", "", url) if source in ("ruliweb", "dcbest") else url
+        url = re.sub(r"[?&](m|t|page)=[^&]*", "", url) if source == "ruliweb" else url
         if url in seen:
             continue
         seen.add(url)

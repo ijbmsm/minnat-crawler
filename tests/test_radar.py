@@ -31,10 +31,9 @@ def test_parse_ruliweb_strips_rank_and_comment_count():
     assert rows[0]["ai_ok"] is True and rows[0]["url"].endswith("/read/12345")
 
 
-def test_parse_dcbest_is_count_only():
-    html = '<a href="/board/view/?id=dcbest&amp;no=998877">[싱갤] 국회 앞 집회 현장</a>'
-    rows = rd.parse_board("dcbest", html)
-    assert rows[0]["title"] == "국회 앞 집회 현장" and rows[0]["ai_ok"] is False
+def test_ai_blocked_boards_are_not_fetched():
+    assert not {"theqoo", "instiz", "dcbest"} & set(rd.BOARDS)
+    assert all(cfg["ai"] for cfg in rd.BOARDS.values())
 
 
 def test_parse_trends_keyword_and_news():
