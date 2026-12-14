@@ -10,8 +10,11 @@ on:
       mode:
         description: "run: 저장 / dry-run: 출력만(설명 호출은 함) / probe: 출처 파싱 점검"
         type: choice
-        options: [run, dry-run, probe]
+        options: [run, dry-run, probe, preview]
         default: run
+      slug:
+        description: "preview 때 다시 써 볼 이슈 주소 끝(slug)"
+        required: false
   push:
     branches: [claude/issue-radar]
     paths: [radar.py, .github/workflows/radar.yml]
@@ -45,4 +48,5 @@ jobs:
             run) python radar.py run --apply ;;
             dry-run) python radar.py run ;;
             probe) python radar.py probe ;;
+            preview) python radar.py preview "${{ inputs.slug }}" ;;
           esac

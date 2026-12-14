@@ -141,3 +141,29 @@ def test_headline_replaced_when_not_supported():
     assert out["headline"] == "B 임용 위반 판단" and out["summary"] == "요약"
     out = rd.apply_title_verdicts(dict(ex), {1: "yes", 2: "no"}, 1, "x")
     assert out["headline"] == "A가 위반" and out["summary"] == ""
+
+
+def test_quote_must_be_verbatim_and_speaker_named():
+    rows = [{"title": "김어준 \"알바 좀 길게 했네\"", "summary": "김어준은 \"저 정도 숙련도는 아무것도 아니다\"라고 말했다.",
+             "outlet": "매일경제", "published_at": "2026-12-14T10:54:00+00:00"},
+            {"title": "토스트 영상 화제", "summary": "조회수 3400만", "outlet": "뉴스1",
+             "published_at": "2026-12-14T02:00:00+00:00"}]
+    ok = rd.check_quote({"speaker": "김어준", "quote": "저 정도 숙련도는 아무것도 아니다", "context": "", "cites": [1, 2]}, rows)
+    assert ok and ok["cites"] == [1]
+    assert rd.check_quote({"speaker": "김어준", "quote": "숙련도가 대단하다", "context": "", "cites": [1]}, rows) is None
+    assert rd.check_quote({"speaker": "홍길동", "quote": "저 정도 숙련도는 아무것도 아니다", "context": "", "cites": [1]}, rows) is None
+
+
+def test_question_rules():
+    q = {"text": "포상금 500만원, 적절하다고 보나요?", "choices": ["적절하다", "과하다", "적절하다"]}
+    assert rd.clean_question(q, "사회") == {"text": q["text"], "choices": ["적절하다", "과하다"]}
+    assert rd.clean_question(q, "재난·사고") is None
+    assert rd.clean_question({"text": "", "choices": []}, "사회") is None
+
+
+def test_old_version_is_rewritten():
+    now = rd._now()
+    issue = {"explain": {"version": 1}, "explained_at": rd._iso(now), "explain_count": 3, "signals": {}}
+    assert rd.needs_explain(issue, 10, now, 5) is True
+    issue["explain"]["version"] = rd.VERSION
+    assert rd.needs_explain(issue, 10, now, 5) is False
