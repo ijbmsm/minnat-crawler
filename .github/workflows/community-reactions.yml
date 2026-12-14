@@ -1,0 +1,49 @@
+name: 커뮤니티 반응
+
+# 공개 게시판 글 목록을 읽어 사안별 반응을 센다 (community_reactions.py). 근거는 그 파일 머리 주석.
+on:
+  schedule:
+    # 매시간. 이미 본 글을 만나면 멈추므로 보통 쪽마다 한두 번만 읽는다
+    - cron: '23 * * * *'
+  push:
+    branches: [claude/community-reactions]
+    paths: [community_reactions.py, .github/workflows/community-reactions.yml]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run: 저장 / dry-run: 출력만 / probe: 첫 쪽 파싱만 / aggregate: 집계만 다시"
+        type: choice
+        options: [run, dry-run, probe, aggregate]
+        default: run
+
+concurrency:
+  group: community-reactions
+  cancel-in-progress: false
+
+jobs:
+  reactions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # 가지에 올린 시험은 저장하지 않는다
+      MODE: ${{ inputs.mode || (github.event_name == 'push' && 'dry-run') || 'run' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      # 무거운 임베딩 패키지는 필요 없다
+      - run: pip install httpx==0.28.1 beautifulsoup4==4.13.4 lxml==5.4.0 supabase==2.15.2 "anthropic>=1.8.0" python-dotenv==1.1.0 pytest
+      - run: python -m pytest -q tests/test_community_reactions.py
+      - name: 실행
+        run: |
+          case "$MODE" in
+            run) python community_reactions.py run --apply ;;
+            dry-run) python community_reactions.py probe && python community_reactions.py run ;;
+            probe) python community_reactions.py probe ;;
+            aggregate) python community_reactions.py aggregate --apply ;;
+          esac
