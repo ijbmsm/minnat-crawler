@@ -23,6 +23,7 @@ import unicodedata
 from db import fetch_all, get_client, get_politicians, load_politician_positions
 from storyline_author import author
 from storyline_discover import group_events, group_keywords
+from storyline_flow import has_flow_column, write_flow
 from storyline_shape import (
     chapter_grade, event_grade, split_chapters, story_status, when_label,
 )
@@ -158,6 +159,8 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
     # 옛 사안이다 — 루프가 끝나면 내린다 (_hide_orphans)
     kept_ids: set[str] = set()
     positions = load_politician_positions()
+    # 033 미적용이면 흐름을 쓰지 않는다 (없는 컬럼에 쓰면 사안 저장이 통째로 실패한다)
+    _has_flow = apply and has_flow_column(client)
 
     made = skipped = failed = migrated = relinked = 0
     used_slugs: set[str] = set()
@@ -274,6 +277,11 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
         if _has_fp:
             payload["fingerprint"] = fp
             payload["group_key"] = gkey
+        if _has_flow:
+            # 날짜순 흐름. 실패하면 키를 넣지 않아 옛 흐름이 남는다
+            flow = write_flow(draft["title"], articles, positions)
+            if flow:
+                payload["flow"] = flow
         # 한 사안이 터져도 나머지는 계속 만든다. 예전에는 예외가 build() 밖으로
         # 나가 **그 뒤 사안이 전부 생성되지 않았다** (2026-09-25: slug 충돌 1건에
         # 30개 중 3개만 만들어지고 중단).
@@ -425,7 +433,9 @@ def _articles_of(client, clusters: list[dict]) -> list[dict]:
             "id, title, summary, published_at, category, criminal_stage, "
             # 등급 판정에 institutional_stage 가 쓰인다. 빠뜨리면 헌재 파면이
             # '혐의'로 표시된다 — 실제로 그랬다
-            "institutional_stage, source_tier, verified, actor_name, camp, event_id"
+            "institutional_stage, source_tier, verified, actor_name, camp, event_id, "
+            # 사안 흐름(storyline_flow)이 '누가·어디서 보도' 를 쓴다
+            "source_name, actor_party"
         ).in_("id", issue_ids[i:i + 50]).execute().data
     return out
 

@@ -8,12 +8,17 @@ on:
       mode:
         description: "dry-run: 출력만 / rewrite: 전부 다시 씀 / apply: 바뀐 사안만 쓰고 옛 사안 정리 / relink: apply + 원고 그대로인 사안의 기사를 장에 다시 붙임"
         type: choice
-        options: [dry-run, rewrite, apply, relink]
+        options: [dry-run, rewrite, apply, relink, flow-preview, flow-apply, flow-missing]
         default: dry-run
+      slugs:
+        description: "flow-preview / flow-apply 에서 흐름을 쓸 사안 slug (쉼표로 여러 개)"
+        type: string
+        default: ""
 
 # 크롤러도 매 실행 끝에 사안을 다시 만든다. 둘이 겹치면 서로 덮어쓰므로 같은 그룹에서 줄을 세운다.
+# 흐름(flow-*)은 storylines.flow 칸만 쓰므로 크롤러를 몇 시간씩 세워 두지 않게 따로 줄을 선다.
 concurrency:
-  group: crawl
+  group: ${{ startsWith(inputs.mode, 'flow') && 'storyline-flow' || 'crawl' }}
   cancel-in-progress: false
 
 jobs:
@@ -25,6 +30,8 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # 입력을 run 에 바로 끼우지 않는다 (셸 주입)
+      SLUGS: ${{ inputs.slugs }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,3 +53,14 @@ jobs:
       - name: 기사 다시 붙이기
         if: ${{ inputs.mode == 'relink' }}
         run: python storyline_builder.py --apply --relink
+      # 사안 흐름(날짜순 누가·무엇) — 원고는 건드리지 않고 storylines.flow 만 쓴다
+      - name: 흐름 미리 보기
+        if: ${{ inputs.mode == 'flow-preview' }}
+        run: python storyline_flow.py --slug "$SLUGS"
+      - name: 흐름 저장 (지정한 사안만)
+        if: ${{ inputs.mode == 'flow-apply' }}
+        run: python storyline_flow.py --slug "$SLUGS" --apply
+      # 흐름이 빈 사안 전부 — 돌리기 전에 storylines 를 backup 스키마에 복사해 둘 것
+      - name: 흐름 채우기 (빈 사안 전부)
+        if: ${{ inputs.mode == 'flow-missing' }}
+        run: python storyline_flow.py --missing --apply --workers 6
