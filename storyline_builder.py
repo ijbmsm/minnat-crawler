@@ -41,7 +41,7 @@ SLUG_FALLBACK = "story"
 #   - 확정 소식이 없어도 새 기사가 많이 쌓였고 원고가 하루 넘게 묵었으면 다시 쓴다.
 #   - 둘 다 아니면 원고는 두고 기사 연결만 새로 붙인다(LLM 없음).
 # 실행당 상한을 둔다. 3시간마다 사안 전부를 다시 쓰던 옛 비용으로 돌아가지 않게.
-REFRESH_CAP = 12
+REFRESH_CAP = 4          # 한 실행에서 다시 쓰는 사안 수. 한 편에 수 분이 걸린다 (2026-12-14 실측)
 GROWTH_MIN_NEW = 5
 GROWTH_MIN_AGE = timedelta(hours=24)
 
@@ -151,7 +151,9 @@ def _tables_ready(client) -> bool:
         return False
 
 
-def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
+def build(apply: bool, rewrite: bool = False, relink: bool = False,
+          refresh_cap: int = REFRESH_CAP, fresh_since: datetime | None = None) -> int:
+    """fresh_since 를 주면 그 뒤에 들어온 기사가 있는 사안만 다시 쓴다 (빠른 수집용)."""
     client = get_client()
     if apply and not _tables_ready(client):
         return 0
@@ -237,7 +239,10 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False) -> int:
                     relinked += 1
                 else:
                     why = "장 경계가 바뀜"
-            if not why or refreshed >= REFRESH_CAP:
+            if why and fresh_since and not any(
+                    (_ts(a.get("created_at")) or fresh_since) > fresh_since for a in articles):
+                why = None   # 이번에 들어온 기사와 무관한 사안 — 정규 수집에 맡긴다
+            if not why or refreshed >= refresh_cap:
                 skipped += 1
                 continue
             refreshed += 1

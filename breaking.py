@@ -102,6 +102,7 @@ def analyzed_urls(urls: list[str]) -> set[str]:
 
 
 def run(apply: bool) -> int:
+    started = datetime.now(timezone.utc)
     # main 은 분석기 클라이언트를 만든다 — 드라이런에도 필요한 함수만 쓴다
     from main import _process_batch, drop_seen, load_politicians_map
 
@@ -127,17 +128,19 @@ def run(apply: bool) -> int:
                    limit=MAX_ARTICLES)
     print(f"[breaking] 결과 {stats}")
 
-    if stats.get("inserted"):
-        from storyline_builder import build as build_storylines
-        try:
-            build_storylines(apply=True)
-        except Exception as e:
-            print(f"  [warn] 사안 재구성 실패: {e}")
+    # 인사 기록이 먼저다 — 가볍고, 사안 재작성이 길어져 시간이 다 돼도 남는다
     try:
         from appointments import record_recent
         record_recent(apply=True)
     except Exception as e:
         print(f"  [warn] 인사 기록 실패: {e}")
+    if stats.get("inserted"):
+        from storyline_builder import build as build_storylines
+        try:
+            # 이번에 들어온 기사가 붙은 사안만, 최대 3편
+            build_storylines(apply=True, refresh_cap=3, fresh_since=started - timedelta(minutes=5))
+        except Exception as e:
+            print(f"  [warn] 사안 재구성 실패: {e}")
     return 0
 
 
