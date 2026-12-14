@@ -173,6 +173,26 @@ def current_president_id(client) -> str | None:
     return rows[0]["id"] if rows else None
 
 
+SAME_EVENT_DAYS = 3     # 이 안의 다른 결과는 같은 일을 고쳐 적은 것(임명 ↔ 임명 강행)
+REPEAT_DAYS = 30        # 이 안의 같은 결과는 이미 적은 것
+
+
+def decide(existing: list[dict], f: dict) -> tuple[str, str | None]:
+    """한 사람이 임명됐다가 나중에 물러나면 줄을 하나 더 쓴다. 덮어쓰면 기록이 사라진다."""
+    from datetime import date as _d
+    new = _d.fromisoformat(f["date"])
+    for e in existing:
+        if not e.get("date"):
+            continue
+        gap = abs((new - _d.fromisoformat(str(e["date"])[:10])).days)
+        if e.get("result") == f["result"] and gap <= REPEAT_DAYS:
+            return "skip", None
+    for e in existing:
+        if e.get("date") and abs((new - _d.fromisoformat(str(e["date"])[:10])).days) <= SAME_EVENT_DAYS:
+            return "update", e["id"]
+    return "insert", None
+
+
 def record_recent(apply: bool, now: datetime | None = None, only_if_new: timedelta | None = timedelta(minutes=40)) -> int:
     """최근 인사 결말을 기록한다. 기록·갱신한 수를 돌려준다.
 
@@ -211,17 +231,18 @@ def record_recent(apply: bool, now: datetime | None = None, only_if_new: timedel
         existing = (client.table("president_appointments").select("id, result, date, issue")
                     .eq("president_id", pres).eq("appointee_name", f["appointee_name"])
                     .execute().data) or []
-        if existing and existing[0].get("result") == f["result"]:
+        action, target = decide(existing, f)
+        if action == "skip":
             continue
         print(f"  [appointments] {f['appointee_name']} {f['position_appointed']} → {f['result']} "
-              f"({f['date']}, {', '.join(f['outlets'][:4])})")
+              f"({f['date']}, {', '.join(f['outlets'][:4])}) [{action}]")
         changed += 1
         if not apply:
             continue
         row = {"result": f["result"], "date": f["date"], "source_url": f["source_url"],
                "position_appointed": f["position_appointed"]}
-        if existing:
-            client.table("president_appointments").update(row).eq("id", existing[0]["id"]).execute()
+        if action == "update":
+            client.table("president_appointments").update(row).eq("id", target).execute()
         else:
             blurbs = [s["blurb"] for s in stories
                       if f["appointee_name"] in f"{s.get('title')} {s.get('blurb')}" and s.get("blurb")][:3]

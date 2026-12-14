@@ -41,3 +41,15 @@ def test_candidates_filter():
     rows = HEADS + [{"title": "한준호 임명 여부 주목", "source_url": "e"}, dict(HEADS[0])]
     got = candidates(rows)
     assert [r["source_url"] for r in got] == ["a", "b", "c", "d"]
+
+
+def test_decide_keeps_history():
+    from appointments import decide
+    rows = [{"id": "x", "result": "임명", "date": "2025-09-11"}]
+    # 1년 뒤 사퇴는 새 줄
+    assert decide(rows, {"result": "사퇴", "date": "2026-11-22"}) == ("insert", None)
+    # 같은 결과를 다시 보면 건너뜀
+    assert decide(rows, {"result": "임명", "date": "2025-09-12"}) == ("skip", None)
+    # 며칠 안의 다른 결과는 같은 일을 고쳐 적는 것
+    assert decide(rows, {"result": "임명 강행", "date": "2025-09-12"}) == ("update", "x")
+    assert decide([], {"result": "임명", "date": "2026-12-14"}) == ("insert", None)
