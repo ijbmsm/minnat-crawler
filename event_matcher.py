@@ -8,7 +8,6 @@ Stage 3: LLM 판정 (Haiku 배치, 고영향은 Sonnet)
 import json
 import re
 import numpy as np
-import openai
 
 import anthropic
 
@@ -16,16 +15,15 @@ from model_caps import (
     FAST_MODEL, QUALITY_MODEL, is_refusal, json_output, no_thinking_kwargs,
     supports_prefill, text_of,
 )
+import embedder
 from config import (
-    OPENAI_API_KEY,
     ANTHROPIC_API_KEY,
-    EMBEDDING_MODEL,
+    EMBEDDING_COLUMN,
     EVENT_MATCH_THRESHOLD,
     EVENT_REJECT_THRESHOLD,
     EVENT_HIGH_IMPACT_COVERAGE,
 )
 
-openai_client = openai.OpenAI(api_key=OPENAI_API_KEY)
 anthropic_client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
 
@@ -36,7 +34,7 @@ EMBEDDING_FAILURES: list[str] = []
 
 
 def get_embedding(text: str) -> list[float] | None:
-    """OpenAI text-embedding-3-small로 임베딩 벡터 생성. 실패하면 None.
+    """로컬 다국어 모델(embedder.py)로 임베딩 벡터 생성. 실패하면 None.
 
     ⚠ 실패 시 영벡터([0.0]*1536)를 돌려주면 안 된다.
     영벡터는 코사인 거리의 분모가 0이라 pgvector 의 `<=>` 가 NaN 을 낸다.
@@ -51,11 +49,7 @@ def get_embedding(text: str) -> list[float] | None:
     if not text.strip():
         return None
     try:
-        resp = openai_client.embeddings.create(
-            model=EMBEDDING_MODEL,
-            input=text[:2000],  # 토큰 절약: 2000자 제한
-        )
-        return resp.data[0].embedding
+        return embedder.encode([text[:2000]])[0]
     except Exception as e:
         print(f"  [embedding] 실패: {e}")
         EMBEDDING_FAILURES.append(f"{type(e).__name__}: {e}")
@@ -144,7 +138,7 @@ def stage2_embedding_match(
 
     scored = []
     for event in candidates:
-        event_emb = event.get("embedding")
+        event_emb = event.get(EMBEDDING_COLUMN)
         if not event_emb:
             continue
         sim = cosine_similarity(issue_embedding, event_emb)

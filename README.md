@@ -27,17 +27,17 @@
 
 ---
 
-## 외부 의존 — 크레딧 2개가 따로 필요하다
+## 외부 의존 — 유료 크레딧은 Anthropic 하나
 
-둘은 **용도도 다르고 지갑도 다르다.** 하나가 떨어져도 파이프라인은 계속 돈다.
+2026-12-14 부터 OpenAI 를 쓰지 않는다. 임베딩은 러너 CPU 에서 로컬 모델로 만든다.
 
 | 키 | 쓰는 곳 | 없으면 |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | `analyzer.py` — 분류·요약·camp 판정 | 분석이 전부 실패 → 저장 0건. 실행이 `exit 1` 로 끝난다 |
-| `OPENAI_API_KEY` | `event_matcher.py` — 임베딩 **전용** | 임베딩이 NULL 로 저장 → 유사 사례 빈 목록, Stage 2 매칭 정지. 전량 실패면 `exit 1` |
+| (키 없음) | `embedder.py` — 임베딩, 로컬 다국어 모델(fastembed). 벡터는 `issue_clusters.embedding_local` | 모델을 못 받으면 임베딩이 NULL → 유사 사례 빈 목록, Stage 2 매칭 정지. 전량 실패면 `exit 1` |
 
-> OpenAI 는 **임베딩에만** 쓴다. 기사 분류·요약은 Anthropic 이다.
-> 그래서 OpenAI 크레딧이 떨어져도 크롤링·분류는 정상으로 보인다 — 실제로 그렇게 몇 달을 돌았다.
+> 옛 OpenAI 벡터는 `issue_clusters.embedding` 에 그대로 남아 있다. 새 벡터와 비교할 수 없으니 섞어 쓰지 않는다.
+> 모델 선택 근거는 `embedding_eval.py`.
 
 그 외: `SUPABASE_URL` / `SUPABASE_SERVICE_KEY`, `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET`,
 `ASSEMBLY_API_KEY`, `DATA_GO_KR_API_KEY`. 로컬은 `.env`, CI 는 GitHub secrets.

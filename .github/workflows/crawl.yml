@@ -35,7 +35,8 @@ jobs:
       NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
       DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
       ASSEMBLY_API_KEY: ${{ secrets.ASSEMBLY_API_KEY }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      # 로컬 임베딩 모델 파일 위치 — 아래 캐시 단계와 같은 경로여야 한다
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed_cache
 
     steps:
       - name: Checkout
@@ -49,6 +50,13 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements.txt
+
+      # 임베딩 모델(약 1GB)을 매번 받지 않도록 캐시한다. 모델을 바꾸면 키도 바꾼다.
+      - name: Cache embedding model
+        uses: actions/cache@v4
+        with:
+          path: .fastembed_cache
+          key: fastembed-${{ runner.os }}-paraphrase-multilingual-mpnet-base-v2
 
       # 크롤러를 돌리기 전에 Supabase 에 닿는지부터 확인한다. 2026-07 에 이 확인이
       # 없어서, 잘못된 SUPABASE_URL 로 예약 실행이 며칠간 22초 만에 스택트레이스를

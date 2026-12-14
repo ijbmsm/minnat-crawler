@@ -5,7 +5,7 @@ Event = issue_clusters 테이블의 1행 = 하나의 정치 사건
 """
 from datetime import datetime, timedelta
 
-from config import MEDIA_LEAN, CRIMINAL_STAGE_WEIGHT, SCORED_CATEGORIES
+from config import MEDIA_LEAN, CRIMINAL_STAGE_WEIGHT, SCORED_CATEGORIES, EMBEDDING_COLUMN
 from db import get_client
 from event_matcher import get_embedding
 from scorer import score_core, media_diversity
@@ -145,7 +145,7 @@ def create_event(issue: dict, embedding: list[float] | None) -> dict | None:
         "institutional_stage": issue.get("institutional_stage"),
         "source_tier": issue.get("source_tier", 3),
         "media_diversity_score": 0.7,  # 단독
-        "embedding": embedding,
+        EMBEDDING_COLUMN: embedding,
         "next_branch": issue.get("next_branch"),
         "is_active": True,
         "summary": issue.get("headline", issue.get("summary", issue.get("title", "")))[:300],
@@ -333,7 +333,7 @@ def merge_into_event(event: dict, new_issue: dict) -> dict | None:
             "summary": event.get("summary"),  # 유지
         }
         if new_embedding:
-            updates["embedding"] = new_embedding
+            updates[EMBEDDING_COLUMN] = new_embedding
 
         # 새 기사가 확정 일정을 물고 왔으면 갱신한다.
         # 기존 값이 이미 지난 날짜면 새 것으로 바꾸고, 아니면 더 이른 쪽을 남긴다.

@@ -531,7 +531,7 @@ def run_pipeline() -> None:
         sys.exit(1)
     if stats["inserted"] > 0 and len(EMBEDDING_FAILURES) >= stats["inserted"]:
         print("[치명] 저장된 기사 전부가 임베딩 없이 들어갔습니다 — "
-              "OPENAI_API_KEY 잔액·키를 확인하세요. 유사 사례와 사건 매칭이 동작하지 않습니다")
+              "로컬 임베딩 모델(embedder.py·fastembed) 로드 실패를 확인하세요. 유사 사례와 사건 매칭이 동작하지 않습니다")
         sys.exit(1)
 
 
