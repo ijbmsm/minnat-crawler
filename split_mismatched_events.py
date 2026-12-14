@@ -169,6 +169,9 @@ def run(apply: bool) -> int:
         vecs += embedder.encode(texts[k:k + 64])
     embs = dict(zip(need, vecs))
 
+    if "--dump" in sys.argv:
+        _dump(multi, clusters, by_issue, need, vecs, _parse_embedding)
+
     plan = []
     for cid, ids in multi.items():
         c = clusters.get(cid)
@@ -230,6 +233,27 @@ def run(apply: bool) -> int:
         json.dump(rollback, f, ensure_ascii=False, indent=1)
     print(f"\n사건 {len(plan)}곳을 나눔 · 새 사건 {len(rollback)}건 · 되돌리기 정보: {path}")
     return 0
+
+
+def _dump(multi, clusters, by_issue, need, vecs, parse) -> None:
+    """임계값을 밖에서 맞춰 보려고 임베딩과 묶음을 파일로 남긴다(드라이런 전용)."""
+    import numpy as np
+
+    ev_ids = [cid for cid in multi if clusters.get(cid) and clusters[cid].get(EMBEDDING_COLUMN)]
+    np.savez_compressed(
+        "split_dump.npz",
+        ids=np.array(need),
+        vecs=np.asarray(vecs, dtype=np.float16),
+        ev_ids=np.array(ev_ids),
+        ev_vecs=np.asarray([parse(clusters[c][EMBEDDING_COLUMN]) for c in ev_ids], dtype=np.float16),
+    )
+    meta = {
+        "events": {cid: {"summary": clusters[cid].get("summary"), "rep": clusters[cid].get("representative_issue_id"),
+                         "members": sorted(multi[cid])} for cid in multi if cid in clusters},
+        "issues": {i: {"title": by_issue[i].get("title"), "published_at": by_issue[i].get("published_at")} for i in need},
+    }
+    with open("split_dump.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
 
 
 def _stats(items: list[dict]) -> dict:

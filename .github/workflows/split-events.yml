@@ -39,7 +39,12 @@ jobs:
           key: fastembed-${{ runner.os }}-paraphrase-multilingual-mpnet-base-v2
       - name: 목록만
         if: ${{ inputs.mode == 'dry-run' }}
-        run: python split_mismatched_events.py
+        run: python split_mismatched_events.py --dump
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.mode == 'dry-run' }}
+        with:
+          name: split-dump
+          path: split_dump.*
       - name: 떼기
         if: ${{ inputs.mode == 'apply' }}
         run: python split_mismatched_events.py --apply
