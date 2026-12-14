@@ -1,0 +1,19 @@
+name: 레이더 출처 조사 (임시)
+# 조사용. robots.txt 가 허용한 곳만 첫 쪽을 한 번 읽는다. 머지 전에 지운다.
+on:
+  push:
+    branches: [claude/issue-radar]
+    paths: [radar_probe.py, .github/workflows/radar-probe.yml]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+      NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install httpx==0.28.1
+      - run: python radar_probe.py
