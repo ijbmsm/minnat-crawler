@@ -51,6 +51,38 @@ PRICES: dict[str, tuple[float, float]] = {
 }
 
 
+# 실행 한 번에 쓴 토큰과 추정 비용. 로그에 남겨야 어디서 돈이 나가는지 보인다
+# (2026-12 비용 조사: 사안 원고·흐름·관계 판정이 로그에 없어서 추정만 할 수 있었다).
+_RUN_COST: dict[str, list[float]] = {}
+
+
+def log_usage(label: str, message, model: str) -> float:
+    """응답 하나의 토큰·추정 비용을 찍고 실행 합계에 더한다. usage 가 없으면 0."""
+    u = getattr(message, "usage", None)
+    if u is None:
+        return 0.0
+    inp = getattr(u, "input_tokens", 0) or 0
+    out = getattr(u, "output_tokens", 0) or 0
+    cr = getattr(u, "cache_read_input_tokens", 0) or 0
+    cw = getattr(u, "cache_creation_input_tokens", 0) or 0
+    pin, pout = PRICES.get(model, PRICES[QUALITY_MODEL])
+    cost = (inp * pin + cr * pin * 0.1 + cw * pin * 1.25 + out * pout) / 1_000_000
+    tot = _RUN_COST.setdefault(label, [0, 0, 0, 0.0])
+    tot[0] += 1; tot[1] += inp + cr + cw; tot[2] += out; tot[3] += cost
+    print(f"  [usage] {label} {model} in={inp} cacheRead={cr} out={out} "
+          f"stop={getattr(message, 'stop_reason', None)} 약 ${cost:.4f}")
+    return cost
+
+
+def _print_run_cost() -> None:
+    for label, (n, i, o, c) in sorted(_RUN_COST.items()):
+        print(f"[비용] {label}: 호출 {int(n)}회, 입력 {int(i)} / 출력 {int(o)} 토큰, 추정 ${c:.3f}")
+
+
+import atexit as _atexit
+_atexit.register(_print_run_cost)
+
+
 def text_of(message) -> str:
     """응답에서 텍스트 블록만 이어 붙인다. thinking 블록이 앞에 와도 안전하다."""
     parts = []

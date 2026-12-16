@@ -36,7 +36,7 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 
-from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, text_of
+from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, log_usage, text_of
 
 MODEL = QUALITY_MODEL
 
@@ -196,13 +196,15 @@ def accept(anchor: dict, other: dict, judged: dict) -> tuple[str, str | None]:
 # ── 판정 ─────────────────────────────────────────────────────────────
 
 def _request(model: str, anchor: dict, candidates: list[dict]):
-    return _anthropic().messages.create(
+    resp = _anthropic().messages.create(
         model=model,
         max_tokens=6000,
         system=SYSTEM,
         messages=[{"role": "user", "content": build_prompt(anchor, candidates)}],
         output_config=json_output(OUTPUT_SCHEMA),
     )
+    log_usage("관계 판정", resp, model)
+    return resp
 
 
 def judge(anchor: dict, candidates: list[dict], _request_fn=None) -> list[dict]:

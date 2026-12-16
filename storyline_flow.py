@@ -51,7 +51,10 @@ VERSION = 1
 MAX_INPUT_ARTICLES = 140
 PER_DAY_ACTOR = 3
 MAX_BEATS = 40
-_MAX_TOKENS = 16000
+# 한도는 상한일 뿐 쓴 만큼만 낸다. 2026-12-16: 16000 에서 사흘에 17번 끊겨 32000 으로
+# 다시 불렀다 — 끊긴 호출 값만 버렸다. 처음부터 32000 으로 부르고, 끊기면 같은 한도로
+# 다시 부르지 않는다(또 끊긴다). 형식 오류·네트워크 실패만 한 번 더 부른다.
+_MAX_TOKENS = 32000
 _MAX_TOKENS_RETRY = 32000
 
 KINDS = ["사건", "발언", "절차", "반응"]
@@ -490,12 +493,30 @@ def _request(model: str, prompt: str, max_tokens: int, system: str = SYSTEM, sch
         messages=[{"role": "user", "content": prompt}],
         output_config=json_output(schema or OUTPUT_SCHEMA),
     ) as stream:
-        return stream.get_final_message()
+        resp = stream.get_final_message()
+    from model_caps import log_usage
+    log_usage(f"흐름({_label(system)})", resp, model)
+    return resp
+
+
+def _label(system: str) -> str:
+    """로그에서 어느 기능의 흐름 호출인지 가른다 — 사안·큰 이슈·토론이 같은 _call 을 쓴다.
+    이미 불러온 모듈만 본다(여기서 새로 import 하면 부작용이 생길 수 있다)."""
+    import sys
+    if system is SYSTEM:
+        return "사안"
+    for mod, name, label in (("storyline_debate", "CONCLUDE_SYSTEM", "토론 결론 확인"),
+                             ("storyline_debate", "SYSTEM", "토론"),
+                             ("big_stories", "SYSTEM", "큰 이슈")):
+        m = sys.modules.get(mod)
+        if m is not None and system is getattr(m, name, None):
+            return label
+    return "기타"
 
 
 def _call(prompt: str, system: str = SYSTEM, schema: dict | None = None) -> dict | None:
     from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, text_of
-    for max_tokens in (_MAX_TOKENS, _MAX_TOKENS_RETRY):
+    for max_tokens in (_MAX_TOKENS, _MAX_TOKENS_RETRY):  # 같은 한도 — 형식 오류만 한 번 더
         try:
             resp = _request(QUALITY_MODEL, prompt, max_tokens, system, schema)
             if is_refusal(resp):
@@ -505,6 +526,8 @@ def _call(prompt: str, system: str = SYSTEM, schema: dict | None = None) -> dict
                     return None
             if getattr(resp, "stop_reason", None) == "max_tokens":
                 print(f"  [flow] 한도 {max_tokens} 에서 끊김")
+                if max_tokens >= _MAX_TOKENS_RETRY:
+                    return None
                 continue
             raw = text_of(resp)
             start, end = raw.find("{"), raw.rfind("}")
