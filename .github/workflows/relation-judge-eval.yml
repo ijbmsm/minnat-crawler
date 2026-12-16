@@ -2,7 +2,7 @@ name: 관계 판정 평가
 
 # 관계 판정(relation_judge.py)을 규칙과 겹치지 않는 표본으로 잰다.
 #   1) 라벨 붙인 표본(tests/fixtures/relation_holdout.json)이 없으면 → DB 에서 표본을 뽑아 아티팩트로 올린다 (읽기만)
-#   2) 있으면 → Sonnet 5.5 로 판정하고 정밀도·재현율을 출력한다 (DB 에 쓰지 않는다)
+#   2) 있으면 → 운영 판정 설정(Haiku 5.5, 생각 켬)으로 판정하고 정밀도·재현율을 출력한다 (DB 에 쓰지 않는다)
 # 판정 코드나 표본이 바뀔 때만 돈다.
 on:
   pull_request:
@@ -19,7 +19,7 @@ on:
         default: ''
       thinking:
         description: 'off 또는 on (adaptive)'
-        default: 'off'
+        default: 'on'
       effort:
         description: 'effort (비우면 기본값)'
         default: ''
@@ -38,7 +38,7 @@ jobs:
       NAVER_CLIENT_ID: x
       NAVER_CLIENT_SECRET: x
       RELATION_JUDGE_MODEL: ${{ inputs.model }}
-      RELATION_JUDGE_THINKING: ${{ inputs.thinking || 'off' }}
+      RELATION_JUDGE_THINKING: ${{ inputs.thinking || 'on' }}
       RELATION_JUDGE_EFFORT: ${{ inputs.effort }}
       EVAL_SETS: ${{ inputs.sets || 'both' }}
     steps:

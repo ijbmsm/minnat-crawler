@@ -39,13 +39,16 @@ from datetime import datetime, timedelta, timezone
 
 from model_caps import FAST_MODEL, QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, log_usage, no_thinking_kwargs, text_of
 
-# 2026-12-16 예산: Sonnet → Haiku 5.5, 생각 끔. 독자가 읽는 글이 아니라 판정이고,
+# 2026-12-16 예산: Sonnet → Haiku 5.5, adaptive 생각 켬. 독자가 읽는 글이 아니라 판정이고,
 # 받아들이는 조건(원문 그대로 인용·확신·날짜 방향)은 모델과 상관없이 여기서 검사한다.
 # 놓친 연결은 빈칸으로 남을 뿐이다. 품질은 --eval 로 확인한다.
 MODEL = os.environ.get("RELATION_JUDGE_MODEL") or FAST_MODEL
 # 평가용 손잡이 (기본값은 운영 그대로): RELATION_JUDGE_THINKING=on 이면 adaptive 생각을 켜고,
 # RELATION_JUDGE_EFFORT 로 effort 를 정한다. 관계 판정 평가 워크플로에서 모델·생각을 바꿔 잴 때 쓴다.
-THINKING = os.environ.get("RELATION_JUDGE_THINKING", "off")
+# 같은 날 두 표본에서 잰 값 (정밀 / 재현):
+#   Sonnet 5.5(생각 high) 1.0/0.68, 1.0/0.75 · Haiku 생각 끔 0.80/0.48, 0.83/0.31 · Haiku 생각 켬 1.0/0.76, 1.0/0.69
+#   Haiku 생각 켬은 호출당 약 $0.0017 (Sonnet 은 약 $0.04). 그래서 생각을 켠다.
+THINKING = os.environ.get("RELATION_JUDGE_THINKING", "on")
 EFFORT = os.environ.get("RELATION_JUDGE_EFFORT") or None
 
 SAME_ACTOR_DAYS = 120     # 같은 인물 기사는 넉 달 안에서 찾는다 (사이트 규칙과 같다)
