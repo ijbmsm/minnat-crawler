@@ -1,0 +1,26 @@
+# 사주 프롬프트 QA — 저장된 풀이 하나를 minnat 의 지금 프롬프트로 다시 만들어 saju_qa_runs 에만 넣는다.
+# 이 브랜치에 push 할 때만 돈다. 로그엔 개수·토큰만 찍힌다 (출생정보·본문 없음).
+name: 사주 QA 재생성
+on:
+  push:
+    branches: [qa/saju-regen]
+jobs:
+  regen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      READING_ID: 79176282-c05d-4934-85f1-9eb4abd4edc3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ijbmsm/minnat
+          ref: saju/qa-after
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx tsx scripts/qa-regen.ts
