@@ -485,13 +485,15 @@ def _get_client():
 def _request(model: str, prompt: str, max_tokens: int, system: str = SYSTEM, schema: dict | None = None):
     """스트리밍으로 받는다. 한도가 크면 SDK 가 비스트리밍 호출을 거절한다
     (2026-12-14 DMZ 사안: 24000 재시도가 "Streaming is required" 로 실패)."""
-    from model_caps import json_output
+    from model_caps import json_output, no_thinking_kwargs, write_effort
+    extra = no_thinking_kwargs(model) if model.startswith("claude-haiku") else {}
     with _get_client().messages.stream(
         model=model,
         max_tokens=max_tokens,
         system=system,
         messages=[{"role": "user", "content": prompt}],
-        output_config=json_output(schema or OUTPUT_SCHEMA),
+        output_config={**json_output(schema or OUTPUT_SCHEMA), **write_effort(model)},
+        **extra,
     ) as stream:
         resp = stream.get_final_message()
     from model_caps import log_usage
@@ -514,11 +516,14 @@ def _label(system: str) -> str:
     return "기타"
 
 
-def _call(prompt: str, system: str = SYSTEM, schema: dict | None = None) -> dict | None:
+def _call(prompt: str, system: str = SYSTEM, schema: dict | None = None,
+          model: str | None = None) -> dict | None:
+    """model 을 주면 그 모델로 부른다(판정처럼 독자가 읽지 않는 단계는 Haiku)."""
     from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, text_of
+    model = model or QUALITY_MODEL
     for max_tokens in (_MAX_TOKENS, _MAX_TOKENS_RETRY):  # 같은 한도 — 형식 오류만 한 번 더
         try:
-            resp = _request(QUALITY_MODEL, prompt, max_tokens, system, schema)
+            resp = _request(model, prompt, max_tokens, system, schema)
             if is_refusal(resp):
                 resp = _request(QUALITY_FALLBACK_MODEL, prompt, max_tokens, system, schema)
                 if is_refusal(resp):

@@ -83,6 +83,22 @@ import atexit as _atexit
 _atexit.register(_print_run_cost)
 
 
+# 2026-12-16 예산: 사람이 읽는 글을 쓰는 Sonnet 은 생각을 중간(medium)으로 둔다.
+# 기본(high)은 생각 토큰이 출력의 대부분이었다(원고 4000 한도가 생각만으로 90번 찼다).
+WRITE_EFFORT = "medium"
+
+
+def write_effort(model: str) -> dict:
+    """사람이 읽는 글(원고·흐름)의 output_config 에 더할 effort. Sonnet 5.5 에만."""
+    return {"effort": WRITE_EFFORT} if model == "claude-sonnet-5-5" else {}
+
+
+# 예산 문 — anthropic SDK 의 호출 앞뒤에 단다 (api_budget.py). model_caps 를 쓰는 모든
+# 모듈이 이걸 거친다.
+import api_budget as _api_budget
+_api_budget.install()
+
+
 def text_of(message) -> str:
     """응답에서 텍스트 블록만 이어 붙인다. thinking 블록이 앞에 와도 안전하다."""
     parts = []

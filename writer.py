@@ -248,6 +248,10 @@ def write(title: str, content: str, judgment: dict, _retry: bool = True) -> dict
             messages.append({"role": "assistant", "content": _PREFILL})
         else:
             extra["output_config"] = json_output(OUTPUT_SCHEMA)
+            if model == "claude-sonnet-5-5":
+                # 2026-12-16 예산: 기사 한 건의 제목·요약이라 깊게 생각할 일이 아니다.
+                # 기본(high)에선 생각 토큰이 출력 대부분이었다.
+                extra["output_config"]["effort"] = "low"
         message = client.messages.create(
             model=model,
             max_tokens=2000,

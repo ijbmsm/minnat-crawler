@@ -319,7 +319,10 @@ def check_concluded(question: str, title: str, flow: dict | None, articles: list
     if s.get("now"):
         parts.append(f"사안 요약의 '지금': {s['now']}")
     parts += ["", f"## 최근 기사 {len(rows)}건 (날짜는 보도일)"] + [_article_line(r) for r in rows]
-    raw = _call("\n".join(parts), CONCLUDE_SYSTEM, CONCLUDE_SCHEMA)
+    # 끝났는지 묻는 판정이다 — 독자가 읽는 글이 아니어서 Haiku 로 묻는다 (2026-12-16 예산).
+    # 인용한 기사가 입력에 있는지는 validate_conclusion 이 따로 확인한다.
+    from model_caps import FAST_MODEL
+    raw = _call("\n".join(parts), CONCLUDE_SYSTEM, CONCLUDE_SCHEMA, model=FAST_MODEL)
     if raw is None:
         return None, ["모델 호출 실패"]
     return validate_conclusion(raw, rows)
