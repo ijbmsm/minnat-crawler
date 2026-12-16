@@ -13,6 +13,19 @@ on:
       - tests/fixtures/relation_holdout2_exclude.json
       - .github/workflows/relation-judge-eval.yml
   workflow_dispatch:
+    inputs:
+      model:
+        description: '모델 (비우면 운영 기본값)'
+        default: ''
+      thinking:
+        description: 'off 또는 on (adaptive)'
+        default: 'off'
+      effort:
+        description: 'effort (비우면 기본값)'
+        default: ''
+      sets:
+        description: '채점할 표본: 1, 2, both'
+        default: 'both'
 
 jobs:
   eval:
@@ -24,6 +37,10 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       NAVER_CLIENT_ID: x
       NAVER_CLIENT_SECRET: x
+      RELATION_JUDGE_MODEL: ${{ inputs.model }}
+      RELATION_JUDGE_THINKING: ${{ inputs.thinking || 'off' }}
+      RELATION_JUDGE_EFFORT: ${{ inputs.effort }}
+      EVAL_SETS: ${{ inputs.sets || 'both' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,11 +51,11 @@ jobs:
       - name: 표본 뽑기 또는 채점
         run: |
           # 첫 표본: 문턱(medium)과 규칙 지우기를 이 표본을 보고 정했다 → 참고용
-          if [ -f tests/fixtures/relation_holdout.json ]; then
+          if [ -f tests/fixtures/relation_holdout.json ] && [ "$EVAL_SETS" != 2 ]; then
             python relation_judge.py --eval tests/fixtures/relation_holdout.json | tee relation_eval.json
           fi
           # 두 번째 표본: 위 결정과 무관한 깨끗한 숫자. 라벨 붙인 파일이 없으면 뽑기만 한다
-          if [ -f tests/fixtures/relation_holdout2.json ]; then
+          if [ -f tests/fixtures/relation_holdout2.json ] && [ "$EVAL_SETS" != 1 ]; then
             echo "EVAL2_BEGIN"
             python relation_judge.py --eval tests/fixtures/relation_holdout2.json | tee relation_eval2.json
             echo "EVAL2_END"
