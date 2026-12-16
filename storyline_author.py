@@ -26,7 +26,7 @@ import anthropic
 
 from config import ANTHROPIC_API_KEY
 from expression_filter import filter_expression
-from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, text_of
+from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, log_usage, text_of
 from storyline_structure import STAGE_GUIDE, STAGES, chapter_stage, check_structure, lead_paragraphs
 
 client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
@@ -279,10 +279,11 @@ def _source_text(chapters: list[dict]) -> str:
 # 사안이 길면 2,000 토큰에서 잘린다. 2026-09-30 실행에서 실제로 그랬다 —
 # `Expecting ',' delimiter: line 44 column 6 (char 2368)` 는 JSON 이 깨진 게
 # 아니라 **중간에 끊긴** 것이다. 같은 한도로 재시도하면 또 끊긴다.
-# Sonnet 5.5 는 생각(thinking) 토큰도 이 한도 안에서 쓴다 — 예전보다 넉넉히 둔다.
-_MAX_TOKENS = 4000
-# 2026-12-14: 한 사안이 8000 에서도 빈 응답이었다 — 생각이 한도를 다 쓰고 본문이
-# 0 자였다. 재시도는 드물어 비용 차이가 작으니 넉넉히 둔다.
+# Sonnet 5.5 는 생각(thinking) 토큰도 이 한도 안에서 쓴다.
+# 2026-12-16: 4000 으로 시작하던 때 사흘에 90번 끊겨 16000 으로 다시 불렀다 — 끊긴
+# 호출 값만 버렸다. 한도는 상한일 뿐 쓴 만큼만 내므로 처음부터 16000 으로 부른다.
+# (16000 을 넘기면 SDK 가 비스트리밍 호출을 거절한다.)
+_MAX_TOKENS = 16000
 _MAX_TOKENS_RETRY = 16000
 
 
@@ -293,13 +294,15 @@ def _text_of(message) -> str:
 
 
 def _request(model: str, chapters: list[dict], status: str, max_tokens: int, feedback: list[str] | None = None):
-    return client.messages.create(
+    resp = client.messages.create(
         model=model,
         max_tokens=max_tokens,
         system=SYSTEM,
         messages=[{"role": "user", "content": build_prompt(chapters, status, feedback)}],
         output_config=json_output(OUTPUT_SCHEMA),
     )
+    log_usage("사안 원고(author)", resp, model)
+    return resp
 
 
 def is_soft_problem(problem: str) -> bool:
@@ -309,7 +312,7 @@ def is_soft_problem(problem: str) -> bool:
 
 def author(
     chapters: list[dict], status: str, _max_tokens: int = _MAX_TOKENS, _feedback: list[str] | None = None,
-    positions: dict[str, str] | None = None,
+    positions: dict[str, str] | None = None, _retried: bool = False,
 ) -> dict | None:
     """원고를 쓴다. 실패하면 None — 호출부는 사안을 만들지 않는다.
 
@@ -335,9 +338,12 @@ def author(
             usage = getattr(r, "usage", None)
             print(f"  [author] stop_reason={getattr(r, 'stop_reason', None)} "
                   f"output_tokens={getattr(usage, 'output_tokens', None)} text_len={len(locals().get('raw') or '')}")
-        if _max_tokens < _MAX_TOKENS_RETRY:
-            print(f"  [author] 원고가 잘렸거나 형식이 깨졌다 — 한도를 {_MAX_TOKENS_RETRY} 로 올려 재시도: {e}")
-            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback, positions=positions)
+        cut = r is not None and getattr(r, "stop_reason", None) == "max_tokens"
+        if not _retried and (_max_tokens < _MAX_TOKENS_RETRY or not cut):
+            # 형식이 깨졌으면 한 번 더. 같은 한도에서 끊긴 거면 다시 불러도 또 끊긴다.
+            print(f"  [author] 원고가 잘렸거나 형식이 깨졌다 — 한도 {_MAX_TOKENS_RETRY} 로 한 번 더: {e}")
+            return author(chapters, status, _max_tokens=_MAX_TOKENS_RETRY, _feedback=_feedback,
+                          positions=positions, _retried=True)
         print(f"  [author] 원고 생성 실패: {e}")
         return None
 
