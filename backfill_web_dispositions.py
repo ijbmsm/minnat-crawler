@@ -72,17 +72,28 @@ CAMP_LABEL = {
 CAMP_GOVS = {"blue": "문재인 정부·이재명 정부", "red": "박근혜 정부·윤석열 정부"}
 
 GROUPS = {
-    "criminal": {
+    # 형사는 둘로 나눈다. 한 번에 찾게 하면 판결만 몇 건 적고 끝낸다
+    # (2026-12-16 시험: 2019년 한쪽 진영 형사 2건).
+    "charge": {
         "categories": ["criminal_conviction"],
+        "stages": ["indicted", "suspended_indictment"],
         "brief": (
-            "형사 절차의 공식 처분: 검찰 기소(indicted), 기소유예(suspended_indictment), "
-            "1심 유죄 선고(guilty_1st), 2심 유죄 선고(guilty_2nd), 대법원 유죄 확정(confirmed), "
-            "특별사면(pardoned). 같은 사건이라도 단계가 다르면 각각 한 줄씩 적는다. "
-            "수사 착수·압수수색·소환·구속영장 청구·무죄·무혐의·공소기각은 적지 않는다."
+            "검찰·특검·공수처의 기소(indicted)와 기소유예(suspended_indictment). "
+            "수사 착수·압수수색·소환·구속영장 청구·무혐의·불기소는 적지 않는다."
+        ),
+    },
+    "ruling": {
+        "categories": ["criminal_conviction"],
+        "stages": ["guilty_1st", "guilty_2nd", "confirmed", "pardoned"],
+        "brief": (
+            "법원의 유죄 판결과 사면: 1심 유죄 선고(guilty_1st), 2심 유죄 선고(guilty_2nd), "
+            "대법원 유죄 확정(confirmed), 특별사면(pardoned). 같은 사건이라도 심급이 다르면 각각 한 줄씩. "
+            "벌금형·선고유예·집행유예도 유죄다. 무죄·공소기각·파기환송 자체는 적지 않는다."
         ),
     },
     "other": {
         "categories": [c for c in SCORED_CATEGORIES if c != "criminal_conviction"],
+        "stages": [],
         "brief": (
             "형사 외 공식 처분: "
             "ethics_violation = 국회 윤리특별위원회 징계 의결, 정당 윤리위원회·윤리심판원의 징계"
@@ -313,13 +324,14 @@ def discovery_prompt(year: int, camp: str, group: str) -> str:
 - summary 는 1~2문장. 누가 어떤 혐의·사유로 어떤 처분을 받았는지만.
 - party_at_time 은 처분 당시 당적(없으면 "없음"), government 는 그 일과 관련해 몸담은 정부 대통령 이름(박근혜/문재인/윤석열/이재명, 해당 없으면 null).
 - position 은 처분 당시 직책을 다음 중 하나로: 대통령, 전 대통령, 총리, 전 총리, 장관, 의원, 시장, 도지사, 대표, 원내대표, 전 대표, 당직자, 후보.
-- 많이 알려진 사건부터, 최대 20줄.
+- 한 번 검색하고 끝내지 말고, 상반기·하반기, 혐의·처분 종류, 지역(광역단체장)별로 나눠 여러 번 검색해 빠짐없이 찾으세요.
+- 많이 알려진 사건부터, 최대 25줄.
 
 맨 끝에 아래 형식의 JSON 배열 하나만 ```json 코드 블록으로 적어 주세요. 찾은 게 없으면 [].
 [{{"actor": "이름", "position": "의원", "party_at_time": "당명", "government": null,
-   "category": "{g['categories'][0]}", "criminal_stage": {'"guilty_1st"' if group == 'criminal' else 'null'},
+   "category": "{g['categories'][0]}", "criminal_stage": {('"' + g['stages'][0] + '"') if g['stages'] else 'null'},
    "date": "YYYY-MM-DD", "headline": "...", "summary": "...", "sources": ["https://..."]}}]
-category 는 {', '.join(g['categories'])} 중 하나{', criminal_stage 는 ' + ', '.join(STAGES) + ' 중 하나' if group == 'criminal' else ''}."""
+category 는 {', '.join(g['categories'])} 중 하나{', criminal_stage 는 ' + ', '.join(g['stages']) + ' 중 하나' if g['stages'] else ''}."""
 
 
 def discover(client, spend: Spend, year: int, camp: str, group: str, max_searches: int) -> tuple[list[dict], str]:
@@ -582,10 +594,10 @@ def parse_years(s: str) -> list[int]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--years", default="2016-2026")
-    ap.add_argument("--groups", default="criminal,other")
+    ap.add_argument("--groups", default="charge,ruling,other")
     ap.add_argument("--camps", default="blue,red")
     ap.add_argument("--budget", type=float, default=40.0)
-    ap.add_argument("--max-searches", type=int, default=8)
+    ap.add_argument("--max-searches", type=int, default=12)
     ap.add_argument("--apply", action="store_true", help="DB 에 넣는다. 없으면 찾고 확인만 한다")
     ap.add_argument("--report", default="backfill_report.json")
     args = ap.parse_args()

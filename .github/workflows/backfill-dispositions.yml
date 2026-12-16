@@ -12,9 +12,9 @@ on:
         required: true
         default: "2016-2026"
       groups:
-        description: "묶음 (criminal,other)"
+        description: "묶음 (charge,ruling,other)"
         required: true
-        default: "criminal,other"
+        default: "charge,ruling,other"
       budget:
         description: "달러 상한"
         required: true
@@ -22,7 +22,7 @@ on:
       max_searches:
         description: "묶음 하나당 최대 검색 횟수"
         required: true
-        default: "8"
+        default: "12"
       apply:
         description: "true 면 실제로 기록"
         required: false
