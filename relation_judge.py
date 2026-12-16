@@ -36,9 +36,12 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 
-from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, log_usage, text_of
+from model_caps import FAST_MODEL, QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, log_usage, no_thinking_kwargs, text_of
 
-MODEL = QUALITY_MODEL
+# 2026-12-16 예산: Sonnet → Haiku 5.5, 생각 끔. 독자가 읽는 글이 아니라 판정이고,
+# 받아들이는 조건(원문 그대로 인용·확신·날짜 방향)은 모델과 상관없이 여기서 검사한다.
+# 놓친 연결은 빈칸으로 남을 뿐이다. 품질은 --eval 로 확인한다.
+MODEL = FAST_MODEL
 
 SAME_ACTOR_DAYS = 120     # 같은 인물 기사는 넉 달 안에서 찾는다 (사이트 규칙과 같다)
 OTHER_ACTOR_DAYS = 60     # 다른 사람이 이 인물을 부른 기사는 두 달 안
@@ -202,6 +205,7 @@ def _request(model: str, anchor: dict, candidates: list[dict]):
         system=SYSTEM,
         messages=[{"role": "user", "content": build_prompt(anchor, candidates)}],
         output_config=json_output(OUTPUT_SCHEMA),
+        **no_thinking_kwargs(model),
     )
     log_usage("관계 판정", resp, model)
     return resp

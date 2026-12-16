@@ -286,6 +286,15 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
             refreshed += 1
             print(f"  [storyline] 다시 씀 ({prior['slug']}) — {why}")
 
+        # 이미 있는 사안을 다시 쓰는 건 하루 개수 상한 안에서만 (2026-12-16 예산).
+        # 새 사안의 첫 원고는 막지 않는다 — 그건 돈 한도(api_budget)만 따른다.
+        if prior and apply:
+            import api_budget
+            if not api_budget.take_rewrite_slot():
+                print(f"  [storyline] 오늘 다시 쓰기 상한({api_budget.rewrite_cap()}) — 미룸 ({prior['slug']})")
+                skipped += 1
+                continue
+
         draft = author(chapters, status, positions=positions)
         if not draft:
             failed += 1

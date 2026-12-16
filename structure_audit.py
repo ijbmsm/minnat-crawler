@@ -36,6 +36,9 @@ import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+# 2026-12-16 예산: 점검은 독자가 읽는 글이 아니라 Haiku 5.5, 생각 끔.
+from model_caps import FAST_MODEL as AUDIT_MODEL, no_thinking_kwargs as _no_think
+
 DUP_COS = 0.92          # 이 이상이고 시작일이 2일 안이면 같은 일이 둘로 갈린 것으로 본다
 DUP_DAYS = 2
 LONG_SPAN_DAYS = 30
@@ -305,7 +308,7 @@ def judge_bundle(titles: list[str]) -> dict | None:
     body = "\n".join(f"{i}. {t}" for i, t in enumerate(titles))
     try:
         resp = relation_judge._anthropic().messages.create(
-            model=QUALITY_MODEL, max_tokens=800, system=BUNDLE_SYSTEM,
+            model=AUDIT_MODEL, **_no_think(AUDIT_MODEL), max_tokens=800, system=BUNDLE_SYSTEM,
             messages=[{"role": "user", "content": f"사건에 묶인 기사 제목:\n{body}"}],
             output_config=json_output(BUNDLE_SCHEMA),
         )
@@ -444,7 +447,7 @@ def judge_story(title: str, blurb: str, titles: list[str]) -> list[int] | None:
     for _ in range(2):   # 생각이 길어 글이 비는 일이 있어 한 번 더 묻는다
         try:
             resp = relation_judge._anthropic().messages.create(
-                model=QUALITY_MODEL, max_tokens=6000, system=STORY_SYSTEM,
+                model=AUDIT_MODEL, **_no_think(AUDIT_MODEL), max_tokens=6000, system=STORY_SYSTEM,
                 messages=[{"role": "user", "content": f"사안 제목: {title}\n사안 요약: {blurb}\n\n붙은 기사 제목:\n{body}"}],
                 output_config=json_output(STORY_SCHEMA),
             )
@@ -519,7 +522,7 @@ def story_articles(client, apply: bool, days: float, backup: dict, judge_fn=None
         backup["story_off_topic"] = hidden
         for h in hidden:
             client.table("storyline_offtopic").upsert({
-                "storyline_id": h["storyline_id"], "issue_id": h["issue_id"], "model": QUALITY_MODEL}).execute()
+                "storyline_id": h["storyline_id"], "issue_id": h["issue_id"], "model": AUDIT_MODEL}).execute()
             client.table("storyline_articles").update({"hidden": True, "hidden_reason": "off_topic"}) \
                 .eq("storyline_id", h["storyline_id"]).eq("issue_id", h["issue_id"]).execute()
         m["fixed"] = True
@@ -666,7 +669,7 @@ def judge_shown(path: str) -> dict:
             lines.append(f"c{i} [{_SLOT[l['kind']]}] {it['published_at'][:10]} · {it.get('actor_name') or ''} · {it['title']}")
         try:
             resp = relation_judge._anthropic().messages.create(
-                model=QUALITY_MODEL, max_tokens=2000, system=SHOWN_SYSTEM,
+                model=AUDIT_MODEL, **_no_think(AUDIT_MODEL), max_tokens=2000, system=SHOWN_SYSTEM,
                 messages=[{"role": "user", "content": "\n".join(lines)}],
                 output_config=json_output(SHOWN_SCHEMA))
             raw = text_of(resp)
@@ -757,7 +760,7 @@ def main() -> int:
         try:
             client.table("structure_audit_runs").insert({
                 "source": args.source, "metrics": metrics, "fixed": fixed,
-                "model": QUALITY_MODEL if args.llm else None}).execute()
+                "model": AUDIT_MODEL if args.llm else None}).execute()
         except Exception as e:
             print(f"[기록] structure_audit_runs 에 못 씀: {e}")
     print("METRICS " + json.dumps(metrics, ensure_ascii=False))
