@@ -82,6 +82,15 @@ jobs:
       # 실패해도 크롤 결과는 이미 저장됐으므로 잡을 실패시키지 않는다.
       # 관계 판정은 임베딩을 쓰지 않는다. 크롤 단계가 임베딩 경고(exit 1)로 끝나도
       # 저장된 기사는 있으므로 판정은 돌린다. 크롤 자체가 안 돌았거나 취소됐을 때만 건너뛴다.
+      # 처분 기록을 사건·단계로 코딩하고 모든 채점 판(scoring_versions)을 SQL 로 다시 매긴다.
+      # 규칙과 codebook/*.json 만 쓰고 LLM 을 부르지 않는다. 테이블(minnat supabase/045)이
+      # 없거나 실패해도 크롤 결과는 이미 저장됐으므로 잡을 실패시키지 않는다.
+      - name: Code dispositions and rescore
+        if: ${{ !cancelled() && steps.crawl.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python disposition_cases.py --apply
+
       - name: Judge issue relations
         if: ${{ !cancelled() && steps.crawl.outcome != 'skipped' }}
         continue-on-error: true
