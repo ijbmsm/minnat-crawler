@@ -226,3 +226,25 @@ def test_refresh_changed_rewrites_only_recent_stale(monkeypatch):
     assert ("gte", "updated_at", since.isoformat()) in client.log
     assert ("update", "새 설명 한준호 장관") in client.log
     assert not any(e == ("update", "새 설명 같은 사안") for e in client.log)
+
+
+def test_예산_문이_막으면_멈추고_실패로_치지_않는다(monkeypatch):
+    """2026-12-17: 하루 한도에 걸린 실행이 152건 모두 '모델 호출 실패'로 끝나 워크플로가 빨갛게 됐다."""
+    from types import SimpleNamespace as N
+
+    import api_budget
+
+    calls = []
+
+    class Msgs:
+        def create(self, **k):
+            calls.append(1)
+            raise api_budget.BudgetExceeded("easy_explain(우선순위 4): 오늘 $0.93 / 한도 $0.45")
+
+    monkeypatch.setattr(ee, "_get_client", lambda: N(messages=Msgs()))
+    monkeypatch.setattr(ee, "BUDGET_STOP", [])
+    targets = [{"id": i, "title": f"기사 {i}", "summary": "국회에서 법안이 논의됐다. " * 10} for i in range(5)]
+    monkeypatch.setattr(ee, "articles_to_write", lambda *a, **k: targets)
+    args = N(ids="", missing=True, days=3, in_stories=False, limit=5, workers=1, model="", apply=False, verbose=False)
+    assert ee.run_articles(None, args) == 0
+    assert len(calls) == 1          # 한 번 막히면 나머지는 부르지도 않는다

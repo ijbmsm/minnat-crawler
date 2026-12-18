@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import threading
 import time
 from datetime import date, datetime, timezone
 
@@ -111,6 +112,9 @@ class Ledger:
         self.read_at = 0.0
         self.db_ok = False
         self.day = None
+        # 여러 스레드가 동시에 처음 읽을 때, 첫 스레드가 읽는 동안 나머지가 "아직 못 읽음"을
+        # "합계를 모름"으로 보고 건너뛰던 문제(2026-12-18, 쉽게 보기 워커 6개) — 읽기를 한 줄로 세운다.
+        self._lock = threading.Lock()
 
     # Supabase REST — supabase 패키지 없이 httpx 로. 환경변수가 없으면(테스트) DB 없이 돈다.
     def _rest(self):
@@ -122,6 +126,10 @@ class Ledger:
                                  "Content-Type": "application/json"}
 
     def refresh(self, force: bool = False) -> None:
+        with self._lock:
+            self._refresh(force)
+
+    def _refresh(self, force: bool = False) -> None:
         today = datetime.now(timezone.utc).date()
         if self.day != today:
             self.day, self.read_at = today, 0.0

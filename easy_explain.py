@@ -137,6 +137,9 @@ def _get_client():
 
 
 USAGE = {"in": 0, "out": 0, "calls": 0, "by_model": {}}
+# 예산 문(api_budget)이 호출을 막으면 여기에 사유가 쌓인다. 막힌 실행은 실패가 아니다 —
+# 우선순위가 낮은 일이 한도에서 멈추는 건 의도한 동작이라 워크플로를 빨갛게 만들지 않는다.
+BUDGET_STOP: list[str] = []
 
 
 def _note_usage(model: str, resp) -> None:
@@ -186,6 +189,13 @@ def call_json(model: str, system: str, prompt: str, schema: dict, max_tokens: in
             s, e = raw.find("{"), raw.rfind("}")
             return json.loads(raw[s:e + 1] if 0 <= s < e else raw)
         except Exception as ex:  # 네트워크·형식 오류 — 한 번 더
+            from api_budget import BudgetExceeded
+            if isinstance(ex, BudgetExceeded):
+                # 예산 문이 막은 것 — 다시 해도 같다. 이번 실행의 나머지도 건너뛴다.
+                if not BUDGET_STOP:
+                    print(f"  [easy] 예산 한도로 멈춤: {str(ex)[:160]}")
+                BUDGET_STOP.append(str(ex))
+                return None
             print(f"  [easy] 호출 실패({attempt + 1}): {str(ex)[:160]}")
     return None
 
@@ -905,6 +915,8 @@ def run_articles(client, args) -> int:
     ok = fail = 0
 
     def one(a):
+        if BUDGET_STOP:
+            return a, None, ["예산 한도"]
         return a, *write_article_easy(a, args.model or None)
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
@@ -920,6 +932,9 @@ def run_articles(client, args) -> int:
             if args.apply:
                 client.table("issues").update({"easy": easy}).eq("id", a["id"]).execute()
     print(f"\n성공 {ok} · 실패 {fail} · {cost_line()}")
+    if BUDGET_STOP and not ok:
+        print("예산 한도로 이번 실행은 건너뜀 — 실패로 치지 않는다")
+        return 0
     return 0 if ok or not targets else 1
 
 
