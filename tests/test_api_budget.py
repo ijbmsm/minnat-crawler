@@ -34,12 +34,16 @@ def test_우선순위가_낮은_것부터_멈춘다(monkeypatch):
     monkeypatch.setattr(b, "default_limits", lambda today=None: (1.0, 100.0))
     led = b.Ledger()
     monkeypatch.setattr(b, "LEDGER", led)
-    led.local_unsynced = 0.6
+    led.local_unsynced = 0.4
     b.check("analyzer")          # 1순위: 100%
     b.check("relation_judge")    # 2순위: 85%
-    b.check("storyline_builder") # 3순위: 70%
+    b.check("storyline_builder") # 3순위: 45%
     with pytest.raises(b.BudgetExceeded):
-        b.check("radar")         # 4순위: 50%
+        b.check("radar")         # 4순위: 35%
+    led.local_unsynced = 0.6
+    b.check("analyzer")
+    with pytest.raises(b.BudgetExceeded):
+        b.check("storyline_builder")  # 사안 원고는 한도 절반을 넘기지 않는다 — 나머지는 기사 분석 몫
     led.local_unsynced = 0.95
     b.check("analyzer")
     with pytest.raises(b.BudgetExceeded):

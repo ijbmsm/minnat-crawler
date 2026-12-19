@@ -1,6 +1,7 @@
 """신뢰도 게이트 v1.1 — cross_verify + auto_verify 통합"""
 from config import MEDIA_LEAN, EVIDENCE_KEYWORDS
 from dedup import text_similarity
+from story_match import bigrams, similarity, is_same
 
 
 def _get_lean(source: str) -> str:
@@ -31,6 +32,12 @@ def evaluate_trust(
 ) -> dict:
     """이슈의 신뢰도를 평가한다.
 
+    다른 매체에서 같은 소식을 찾는 기준은 둘이다.
+      - 예전 기준: 문자열 유사도(SequenceMatcher) 제목·요약 평균 ≥ 0.55
+      - 같은 소식 기준(story_match): 원문 제목 글자쌍 자카드 — 분석 전 중복 합치기와 같은 규칙
+    예전 기준만 쓸 때는 issue 의 요약이 AI 가 쓴 문장이라 원문 티저와 거의 겹치지 않아,
+    20개 매체가 쓴 한미 정상회담도 "연합뉴스 단독" 으로 저장됐다(2026-12-19, 3일 216건 중 196건 단독).
+
     Returns:
         {
             "trust_level": "high" | "medium" | "low" | "pending",
@@ -40,8 +47,46 @@ def evaluate_trust(
             "note": str,
         }
     """
-    signals: list[str] = []
+    title = issue.get("title", "")
+    summary = issue.get("summary", "")
+    source = issue.get("source_name", issue.get("source", ""))
+    # 원문 티저가 있으면 그걸로 비교한다 — 상대도 원문 티저다
+    body = issue.get("body") or summary
+    title_bg, body_bg = bigrams(title), bigrams(body)
+
     matched_sources: list[dict] = []
+    seen: set[str] = set()
+    for article in all_articles:
+        art_source = article.get("source", article.get("source_name", ""))
+        if not art_source or art_source == source or art_source in seen:
+            continue
+        art_title = article.get("title", "")
+        art_body = article.get("summary", article.get("content", "")) or ""
+
+        t_sim = text_similarity(title, art_title)
+        s_sim = text_similarity(summary, art_body)
+        combined = t_sim * 0.5 + s_sim * 0.5
+        same = is_same(*similarity(title_bg, body_bg, bigrams(art_title), bigrams(art_body)))
+        if combined < similarity_threshold and not same:
+            continue
+
+        seen.add(art_source)
+        matched_sources.append({
+            "name": art_source,
+            "lean": _get_lean(art_source),
+            "similarity": round(combined, 3),
+        })
+
+    return judge(issue, matched_sources)
+
+
+def judge(issue: dict, matched_sources: list[dict]) -> dict:
+    """같은 소식을 쓴 다른 매체 목록으로 신뢰도를 매긴다.
+
+    evaluate_trust 가 수집 시점에 찾은 매체로 부르고, 나중에 같은 소식 기사가 붙을 때
+    (story_attach) 붙은 매체까지 넣어 다시 부른다. 두 곳이 같은 판정을 내야 한다.
+    """
+    signals: list[str] = []
 
     title = issue.get("title", "")
     summary = issue.get("summary", "")
@@ -64,32 +109,14 @@ def evaluate_trust(
     if any(kw in text for kw in admission_kw):
         signals.append("SELF_ADMISSION_HINT")
 
-    # ── 다른 매체에서 같은 이슈 찾기 ──
-    for article in all_articles:
-        art_source = article.get("source", article.get("source_name", ""))
-        if art_source == source:
-            continue
-
-        t_sim = text_similarity(title, article.get("title", ""))
-        s_sim = text_similarity(summary, article.get("summary", ""))
-        combined = t_sim * 0.5 + s_sim * 0.5
-
-        if combined < similarity_threshold:
-            continue
-
-        art_lean = _get_lean(art_source)
-        matched_sources.append({
-            "name": art_source,
-            "lean": art_lean,
-            "similarity": round(combined, 3),
-        })
-
-        # costly signal 체크
-        if _is_costly_signal(art_lean, actor_camp):
-            signals.append(f"COSTLY_SIGNAL:{art_source}")
+    # ── costly signal ──
+    for s in matched_sources:
+        lean = s.get("lean") or _get_lean(s.get("name", ""))
+        if _is_costly_signal(lean, actor_camp):
+            signals.append(f"COSTLY_SIGNAL:{s.get('name', '')}")
 
     # ── 매체 다양성 ──
-    all_leans = {_get_lean(s["name"]) for s in matched_sources}
+    all_leans = {s.get("lean") or _get_lean(s.get("name", "")) for s in matched_sources}
     all_leans.add(source_lean)
     all_leans.discard("unknown")
 
@@ -135,6 +162,9 @@ def evaluate_trust(
         note_parts.append(f"검증 완료: {unique_sources + 1}개 매체")
         if signals:
             note_parts.append(f"신호: {', '.join(signals[:3])}")
+    elif unique_sources >= 1:
+        # 다른 매체가 썼는데 '단독' 이라 적으면 틀린 말이다
+        note_parts.append(f"검증 대기: {unique_sources + 1}개 매체")
     else:
         note_parts.append(f"검증 대기: {source} 단독")
 

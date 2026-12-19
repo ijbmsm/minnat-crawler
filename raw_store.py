@@ -159,6 +159,33 @@ def pending(analyzer_version: str, limit: int = 200) -> list[dict]:
         return []
 
 
+
+def budget_skipped(hours: int = 30, limit: int = 60) -> list[dict]:
+    """하루 AI 한도에 걸려 분석하지 못한 원문 — 다음 실행에서 다시 본다.
+
+    한도에 걸린 기사도 analyzed_at 이 찍혀 다시 오지 않았다. RSS 에서 빠진 뒤에는
+    영영 사라졌다 (2026-12-13~19, 823건). 최근 것부터, 수집 뒤 `hours` 시간 안의 것만 본다 —
+    그보다 오래된 소식은 다시 분석해도 첫 화면에 늦게 걸릴 뿐이다.
+    """
+    from datetime import datetime, timedelta, timezone
+    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    try:
+        result = (
+            get_client().table("raw_articles")
+            .select("id, source_url, title, content, source_name, source_tier, published_at")
+            .like("skip_reason", "%BudgetExceeded%")
+            .gte("collected_at", since)
+            .order("collected_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return result.data or []
+    except Exception as e:
+        if not _is_missing_table(e):
+            print(f"  [raw] 한도 대기 원문 조회 실패: {e}")
+        return []
+
+
 def report() -> str | None:
     """실행 끝에 한 줄. 보관이 꺼져 있었으면 그 사실을 남긴다."""
     if _MISSING["count"]:

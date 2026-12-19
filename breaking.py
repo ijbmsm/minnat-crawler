@@ -123,6 +123,10 @@ def run(apply: bool, since_minutes: int = 90) -> int:
     stats: dict[str, int] = {}
     if picked:
         active_events = get_active_events()
+        # 이미 이슈가 된 소식은 분석하지 않고 그 이슈에 매체로 붙인다 (main.process_article · story_match)
+        import main
+        import story_attach
+        main.STORY_INDEX = story_attach.load_index()
         # 교차검증(같은 소식을 다른 매체도 냈나)은 모은 기사 전부와 비교한다
         fresh = drop_seen(picked, set(seen_urls), stats)
         _process_batch(fresh, 3, politicians_map, positions, active_events, collected, stats,

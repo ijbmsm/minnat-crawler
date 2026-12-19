@@ -108,6 +108,26 @@ def _evaluate_event_trust(
     return "pending", False
 
 
+def reporting_sources(members: list[dict]) -> list[str]:
+    """사건을 보도한 고유 매체 이름. 회원 기사 매체가 먼저, 붙은 매체가 뒤에 온다."""
+    names: list[str] = []
+    seen: set[str] = set()
+
+    def add(name: str | None) -> None:
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+
+    for m in members:
+        add(m.get("source_name"))
+    for m in members:
+        ai = m.get("ai_analysis")
+        if isinstance(ai, dict):
+            for extra in ai.get("also_reported_by") or []:
+                add(extra.get("name") if isinstance(extra, dict) else None)
+    return names
+
+
 def create_event(issue: dict, embedding: list[float] | None) -> dict | None:
     """새 Event를 생성하고 issue를 연결한다.
 
@@ -204,162 +224,184 @@ def merge_into_event(event: dict, new_issue: dict) -> dict | None:
             "event_id": event_id,
         }).eq("id", issue_id).execute()
 
-        # 3. event에 속한 전체 issues 조회
-        member_result = (
-            client.table("cluster_issues")
-            .select("issue_id")
-            .eq("cluster_id", event_id)
-            .execute()
-        )
-        member_ids = [r["issue_id"] for r in member_result.data]
-
-        issues_result = (
-            client.table("issues")
-            .select("id, source_name, source_tier, published_at, criminal_stage, institutional_stage, "
-                    "category, ai_analysis, verified, trust_level, position_weight, weighted_score")
-            .in_("id", member_ids)
-            .execute()
-        )
-        members = issues_result.data
-
-        # 4. 집계 계산
-        # 고유 매체 수
-        source_names = list({m["source_name"] for m in members})
-        coverage_count = len(source_names)
-
-        # cross_verified_sources
-        cross_sources = []
-        seen_sources = set()
-        for m in members:
-            name = m["source_name"]
-            if name not in seen_sources:
-                seen_sources.add(name)
-                cross_sources.append({"name": name, "lean": _get_lean(name)})
-        cross_sources = cross_sources[:10]
-
-        # media_diversity_score
-        diversity = _calculate_media_diversity(cross_sources)
-
-        # headline_days
-        dates = []
-        for m in members:
-            try:
-                d = datetime.fromisoformat(m["published_at"].replace("Z", "+00:00"))
-                dates.append(d)
-            except (ValueError, TypeError):
-                pass
-        if dates:
-            first = min(dates)
-            last = max(dates)
-            headline_days = max(1, (last - first).days + 1)
-            first_reported = first.isoformat()
-            last_reported = last.isoformat()
-        else:
-            headline_days = 1
-            first_reported = event.get("first_reported_at")
-            last_reported = event.get("last_reported_at")
-
-        # best source_tier (최저 = 최고 신뢰)
-        best_tier = min(m.get("source_tier", 3) for m in members)
-
-        # criminal_stage (최고 가중치)
-        stages = [m["criminal_stage"] for m in members if m.get("criminal_stage")]
-        best_stage = _best_criminal_stage(stages)
-        # 제도적 결정은 종국(파면·기각)이 있으면 그것을 남긴다
-        inst = [m.get("institutional_stage") for m in members if m.get("institutional_stage")]
-        best_inst = _best_institutional_stage(inst)
-
-        # trust_level + verified
-        trust_level, verified = _evaluate_event_trust(cross_sources, best_tier)
-
-        # position_weight (최대값)
-        pos_weight = max(m.get("position_weight", 0.8) for m in members)
-
-        # representative_issue_id (최고 tier → 최고 confidence)
-        def _issue_priority(m: dict) -> tuple:
-            tier = m.get("source_tier", 3)
-            conf = 0.0
-            ai = m.get("ai_analysis")
-            if isinstance(ai, dict):
-                conf = ai.get("confidence", 0.0)
-            return (tier, -conf)  # 낮은 tier 우선, 높은 confidence 우선
-
-        members_sorted = sorted(members, key=_issue_priority)
-        representative_id = members_sorted[0]["id"] if members_sorted else event.get("representative_issue_id")
-
-        # 카테고리 승격 — 공식 처분 기사가 붙었으면 사건이 archive 로 남지 않는다
-        best_category = _best_category(members, event.get("category", ""))
-
-        # weighted_score 재계산
-        score = recalculate_event_score({
-            "category": best_category,
-            "source_tier": best_tier,
-            "verified": verified,
-            "coverage_count": coverage_count,
-            "criminal_stage": best_stage,
-            "institutional_stage": best_inst,
-            "headline_days": headline_days,
-            "position_weight": pos_weight,
-        })
-
-        # embedding 재계산 (대표 issue 기준)
-        rep_issue = next((m for m in members if m["id"] == representative_id), None)
-        new_embedding = None
-        if rep_issue and representative_id != event.get("representative_issue_id"):
-            # 대표가 바뀌었으면 embedding 재계산
-            rep_full = client.table("issues").select("title, summary").eq("id", representative_id).single().execute()
-            if rep_full.data:
-                text = f"{rep_full.data['title']} {rep_full.data.get('summary', '')}"
-                new_embedding = get_embedding(text)
-
-        # 5. Event 업데이트
-        updates = {
-            "representative_issue_id": representative_id,
-            "category": best_category,
-            "issue_count": len(members),
-            "coverage_count": coverage_count,
-            "headline_days": headline_days,
-            "first_reported_at": first_reported,
-            "last_reported_at": last_reported,
-            "weighted_score": score,
-            "cross_verified_sources": cross_sources,
-            "verified": verified,
-            "trust_level": trust_level,
-            "position_weight": pos_weight,
-            "criminal_stage": best_stage,
-            "institutional_stage": best_inst,
-            "source_tier": best_tier,
-            "media_diversity_score": diversity,
-            "summary": event.get("summary"),  # 유지
-        }
-        if new_embedding:
-            updates[EMBEDDING_COLUMN] = new_embedding
-
-        # 새 기사가 확정 일정을 물고 왔으면 갱신한다.
-        # 기존 값이 이미 지난 날짜면 새 것으로 바꾸고, 아니면 더 이른 쪽을 남긴다.
-        incoming = new_issue.get("next_branch")
-        if incoming and incoming.get("date"):
-            current = event.get("next_branch") or {}
-            cur_date = current.get("date") if isinstance(current, dict) else None
-            today = datetime.now().strftime("%Y-%m-%d")
-            if not cur_date or cur_date < today or incoming["date"] < cur_date:
-                updates["next_branch"] = incoming
-
-        client.table("issue_clusters").update(updates).eq("id", event_id).execute()
-
-        promoted = ""
-        if best_category != event.get("category"):
-            promoted = f", 카테고리 {event.get('category')} → {best_category}"
-        print(
-            f"  [event] 머지: +1 → {len(members)}건, "
-            f"커버리지 {coverage_count}개 매체, "
-            f"신뢰 {trust_level}{promoted}"
-        )
-        return {**event, **updates}
+        return _recompute_event(client, event, new_issue, "머지: +1")
 
     except Exception as e:
         print(f"  [event] 머지 실패: {e}")
         return None
+
+
+def refresh_event(event_id: str) -> dict | None:
+    """사건의 매체 수·신뢰도·점수를 회원 기사에서 다시 계산한다.
+
+    같은 소식 기사를 분석 없이 기존 이슈에 '같이 보도한 매체'로 붙였을 때(story_attach) 부른다.
+    새 이슈를 연결하지 않으므로 merge_into_event 의 1·2단계는 없다.
+    """
+    client = get_client()
+    try:
+        row = (
+            client.table("issue_clusters")
+            .select("id, representative_issue_id, category, first_reported_at, last_reported_at, "
+                    "summary, next_branch")
+            .eq("id", event_id)
+            .single()
+            .execute()
+        )
+        if not row.data:
+            return None
+        return _recompute_event(client, row.data, {}, "같이 보도한 매체 추가")
+    except Exception as e:
+        print(f"  [event] 다시 계산 실패 ({event_id[:8]}): {e}")
+        return None
+
+
+def _recompute_event(client, event: dict, new_issue: dict, label: str) -> dict:
+    """사건에 속한 기사들로 집계를 다시 낸다. 실패하면 예외를 그대로 올린다."""
+    event_id = event["id"]
+    member_result = (
+        client.table("cluster_issues")
+        .select("issue_id")
+        .eq("cluster_id", event_id)
+        .execute()
+    )
+    member_ids = [r["issue_id"] for r in member_result.data]
+
+    issues_result = (
+        client.table("issues")
+        .select("id, source_name, source_tier, published_at, criminal_stage, institutional_stage, "
+                "category, ai_analysis, verified, trust_level, position_weight, weighted_score")
+        .in_("id", member_ids)
+        .execute()
+    )
+    members = issues_result.data
+
+    # 4. 집계 계산
+    # 고유 매체 수 — 회원 기사의 매체 + 분석 없이 붙은 '같이 보도한 매체'(story_attach)
+    source_names = reporting_sources(members)
+    coverage_count = len(source_names)
+
+    # cross_verified_sources
+    cross_sources = [{"name": name, "lean": _get_lean(name)} for name in source_names][:10]
+
+    # media_diversity_score
+    diversity = _calculate_media_diversity(cross_sources)
+
+    # headline_days
+    dates = []
+    for m in members:
+        try:
+            d = datetime.fromisoformat(m["published_at"].replace("Z", "+00:00"))
+            dates.append(d)
+        except (ValueError, TypeError):
+            pass
+    if dates:
+        first = min(dates)
+        last = max(dates)
+        headline_days = max(1, (last - first).days + 1)
+        first_reported = first.isoformat()
+        last_reported = last.isoformat()
+    else:
+        headline_days = 1
+        first_reported = event.get("first_reported_at")
+        last_reported = event.get("last_reported_at")
+
+    # best source_tier (최저 = 최고 신뢰)
+    best_tier = min(m.get("source_tier", 3) for m in members)
+
+    # criminal_stage (최고 가중치)
+    stages = [m["criminal_stage"] for m in members if m.get("criminal_stage")]
+    best_stage = _best_criminal_stage(stages)
+    # 제도적 결정은 종국(파면·기각)이 있으면 그것을 남긴다
+    inst = [m.get("institutional_stage") for m in members if m.get("institutional_stage")]
+    best_inst = _best_institutional_stage(inst)
+
+    # trust_level + verified
+    trust_level, verified = _evaluate_event_trust(cross_sources, best_tier)
+
+    # position_weight (최대값)
+    pos_weight = max(m.get("position_weight", 0.8) for m in members)
+
+    # representative_issue_id (최고 tier → 최고 confidence)
+    def _issue_priority(m: dict) -> tuple:
+        tier = m.get("source_tier", 3)
+        conf = 0.0
+        ai = m.get("ai_analysis")
+        if isinstance(ai, dict):
+            conf = ai.get("confidence", 0.0)
+        return (tier, -conf)  # 낮은 tier 우선, 높은 confidence 우선
+
+    members_sorted = sorted(members, key=_issue_priority)
+    representative_id = members_sorted[0]["id"] if members_sorted else event.get("representative_issue_id")
+
+    # 카테고리 승격 — 공식 처분 기사가 붙었으면 사건이 archive 로 남지 않는다
+    best_category = _best_category(members, event.get("category", ""))
+
+    # weighted_score 재계산
+    score = recalculate_event_score({
+        "category": best_category,
+        "source_tier": best_tier,
+        "verified": verified,
+        "coverage_count": coverage_count,
+        "criminal_stage": best_stage,
+        "institutional_stage": best_inst,
+        "headline_days": headline_days,
+        "position_weight": pos_weight,
+    })
+
+    # embedding 재계산 (대표 issue 기준)
+    rep_issue = next((m for m in members if m["id"] == representative_id), None)
+    new_embedding = None
+    if rep_issue and representative_id != event.get("representative_issue_id"):
+        # 대표가 바뀌었으면 embedding 재계산
+        rep_full = client.table("issues").select("title, summary").eq("id", representative_id).single().execute()
+        if rep_full.data:
+            text = f"{rep_full.data['title']} {rep_full.data.get('summary', '')}"
+            new_embedding = get_embedding(text)
+
+    # 5. Event 업데이트
+    updates = {
+        "representative_issue_id": representative_id,
+        "category": best_category,
+        "issue_count": len(members),
+        "coverage_count": coverage_count,
+        "headline_days": headline_days,
+        "first_reported_at": first_reported,
+        "last_reported_at": last_reported,
+        "weighted_score": score,
+        "cross_verified_sources": cross_sources,
+        "verified": verified,
+        "trust_level": trust_level,
+        "position_weight": pos_weight,
+        "criminal_stage": best_stage,
+        "institutional_stage": best_inst,
+        "source_tier": best_tier,
+        "media_diversity_score": diversity,
+        "summary": event.get("summary"),  # 유지
+    }
+    if new_embedding:
+        updates[EMBEDDING_COLUMN] = new_embedding
+
+    # 새 기사가 확정 일정을 물고 왔으면 갱신한다.
+    # 기존 값이 이미 지난 날짜면 새 것으로 바꾸고, 아니면 더 이른 쪽을 남긴다.
+    incoming = new_issue.get("next_branch")
+    if incoming and incoming.get("date"):
+        current = event.get("next_branch") or {}
+        cur_date = current.get("date") if isinstance(current, dict) else None
+        today = datetime.now().strftime("%Y-%m-%d")
+        if not cur_date or cur_date < today or incoming["date"] < cur_date:
+            updates["next_branch"] = incoming
+
+    client.table("issue_clusters").update(updates).eq("id", event_id).execute()
+
+    promoted = ""
+    if best_category != event.get("category"):
+        promoted = f", 카테고리 {event.get('category')} → {best_category}"
+    print(
+        f"  [event] {label} → {len(members)}건, "
+        f"커버리지 {coverage_count}개 매체, "
+        f"신뢰 {trust_level}{promoted}"
+    )
+    return {**event, **updates}
 
 
 def recalculate_event_score(event: dict) -> float:
