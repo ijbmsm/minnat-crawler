@@ -23,6 +23,7 @@ from crawlers.court import fetch_recent_rulings
 from analyzer import (analyze_article, resolve_camp, SKIP_STATS, usage_report,
                       ANALYZER_VERSION, MODEL, prompt_hash, LAST_SKIP)
 import raw_store
+import story_attach
 import writer
 from trust_gate import evaluate_trust
 from event_matcher import get_embedding, match_to_event, EMBEDDING_FAILURES
@@ -69,6 +70,13 @@ NAVER_BUDGET = 50
 BILL_BUDGET = 20     # 법안은 전부 archive(점수 없음)라 비용 대비 가치가 낮다
 FACTCHECK_BUDGET = 20
 
+# 한도에 걸려 못 본 기사를 다음 실행에서 다시 본다 (raw_store.budget_skipped)
+RETRY_HOURS = 30
+RETRY_LIMIT = 60
+
+# 같은 소식 색인 — run_pipeline 이 채운다. None 이면 합치지 않는다(테스트·단독 호출)
+STORY_INDEX = None
+
 
 def load_politicians_map() -> dict[str, str]:
     client = get_client()
@@ -111,6 +119,20 @@ def process_article(
         raw_store.mark_analyzed(raw_id, ANALYZER_VERSION, _PROMPT_HASH, MODEL,
                                 skip_reason="게이트: 등재 정치인 미언급")
         return "skip_gate"
+
+    # ── 같은 소식 합치기 — LLM 호출 전 ──
+    # 다른 매체가 이미 쓴 소식이면 분석·집필을 하지 않고 그 이슈에 '같이 보도한 매체'로 붙인다.
+    # 2026-12-19 실측: 48시간 게이트 통과 651건 중 143건이 같은 소식, "강금실·홍익표 임명 재가"
+    # 하나에 47건. 그 돈으로 한도가 오전에 차서 다른 소식이 버려졌다 (story_match 머리 참조).
+    # 뉴스(tier 3)만 합친다 — 법안·판결은 제목이 정형이라 다른 건이 비슷해 보인다.
+    if STORY_INDEX is not None and source_tier >= 3:
+        dup = STORY_INDEX.find(title, content, article.get("published_at"))
+        if dup:
+            url = article.get("source_url") or article.get("detail_link") or ""
+            story_attach.attach(dup.issue_id, source, url, article.get("published_at"))
+            raw_store.mark_analyzed(raw_id, ANALYZER_VERSION, _PROMPT_HASH, MODEL,
+                                    skip_reason=f"같은 소식 합침: {dup.issue_id}")
+            return "skip_dup"
 
     # ── AI 분석 ──
     analysis = analyze_article(
@@ -229,6 +251,7 @@ def process_article(
         **preliminary,
         "source_name": source,
         "source_tier": source_tier,
+        "body": content,  # 원문 티저 — 다른 매체의 원문 티저와 같은 기준으로 비교한다
     }
     trust = evaluate_trust(trust_input, all_articles)
 
@@ -305,6 +328,8 @@ def process_article(
         return "skip_db"
 
     raw_store.mark_analyzed(raw_id, ANALYZER_VERSION, _PROMPT_HASH, MODEL)
+    if STORY_INDEX is not None:
+        STORY_INDEX.add(result["id"], source, title, content, article.get("published_at"))
 
     issue_with_id = {
         **issue,
@@ -412,9 +437,14 @@ def run_pipeline() -> None:
     seen_urls = get_recent_source_urls(days=14)
     print(f"  기처리 URL: {len(seen_urls)}건 (LLM 호출 전 제외)")
 
+    global STORY_INDEX
+    STORY_INDEX = story_attach.load_index()
+    print(f"  같은 소식 색인: 최근 이슈 {len(STORY_INDEX)}건")
+
     stats: dict[str, int] = {
         "inserted": 0, "skip_analysis": 0,
         "skip_db": 0, "skip_empty": 0, "skip_gate": 0, "skip_validation": 0, "skip_writer": 0,
+        "skip_dup": 0,
     }
     all_collected: list[dict] = []
     collected_per_source: dict[str, int] = {}
@@ -470,6 +500,33 @@ def run_pipeline() -> None:
     print(f"  수집: {len(rulings)}건")
     _process_batch(drop_seen(rulings, seen_urls, stats), 1, politicians_map, politicians_positions, active_events, all_collected, stats)
 
+    # 5-1. 한도에 걸려 못 본 기사 — 새 기사를 다 본 뒤에 남은 한도로 본다.
+    #      대부분은 이미 이슈가 된 소식이라 같은 소식 합치기로 돈 없이 붙는다.
+    print("\n[5-1] 한도에 걸렸던 기사 다시 보기...")
+    retried = 0
+    for row in raw_store.budget_skipped(hours=RETRY_HOURS, limit=RETRY_LIMIT):
+        url = row.get("source_url") or ""
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        article = {
+            "title": row.get("title") or "",
+            "summary": row.get("content") or "",
+            "source": row.get("source_name") or "",
+            "source_url": url,
+            "published_at": row.get("published_at"),
+        }
+        try:
+            result = process_article(article, row.get("source_tier") or 3, politicians_map,
+                                     politicians_positions, active_events, all_collected,
+                                     raw_id=row.get("id"))
+            stats[result] = stats.get(result, 0) + 1
+            stats["retried"] = stats.get("retried", 0) + 1
+            retried += 1
+        except Exception as e:
+            print(f"  [error] {e}")
+    print(f"  다시 본 기사: {retried}건")
+
     # 7. 미검증 Event 자동 승격
     print("\n[6] 교차검증 자동 승격...")
     run_auto_verify()
@@ -498,7 +555,8 @@ def run_pipeline() -> None:
     print(f"결과: 저장 {stats['inserted']} | 게이트 차단 {stats.get('skip_gate', 0)} "
           f"| 분석스킵 {stats['skip_analysis']} | 검증탈락 {stats.get('skip_validation', 0)} "
           f"| 집필실패 {stats.get('skip_writer', 0)} "
-          f"| DB스킵 {stats['skip_db']} | 기처리 제외 {stats.get('skip_seen', 0)}")
+          f"| DB스킵 {stats['skip_db']} | 기처리 제외 {stats.get('skip_seen', 0)} "
+          f"| 같은 소식 합침 {stats.get('skip_dup', 0)} | 한도 대기 재시도 {stats.get('retried', 0)}")
 
     if SKIP_STATS:
         print("버려진 이유:")
@@ -533,7 +591,7 @@ def run_pipeline() -> None:
     if not all_collected:
         print("[치명] 모든 소스에서 기사를 한 건도 수집하지 못했습니다")
         sys.exit(1)
-    if stats["inserted"] == 0 and stats.get("skip_seen", 0) == 0:
+    if stats["inserted"] == 0 and stats.get("skip_seen", 0) == 0 and stats.get("skip_dup", 0) == 0:
         print("[치명] 신규 기사를 처리했으나 저장 0건입니다 — 위 '버려진 이유'를 확인하세요")
         sys.exit(1)
     if stats["inserted"] > 0 and len(EMBEDDING_FAILURES) >= stats["inserted"]:
