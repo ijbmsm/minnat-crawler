@@ -71,3 +71,43 @@ def test_SDK_호출_자체가_막힌다(monkeypatch):
         with c.messages.stream(model="claude-haiku-5-5", max_tokens=10,
                                messages=[{"role": "user", "content": "x"}]):
             pass
+
+
+def test_여러_스레드가_처음_읽어도_합계를_모른다고_건너뛰지_않는다(monkeypatch):
+    """2026-12-18: 워커 6개가 동시에 시작하면 첫 스레드가 읽는 동안 나머지가 '합계를 몰라' 건너뛰었다."""
+    import threading
+    import time as _t
+
+    monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "x")
+    monkeypatch.setattr(b, "default_limits", lambda today=None: (10.0, 100.0))
+    led = b.Ledger()
+    monkeypatch.setattr(b, "LEDGER", led)
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [{"day_usd": 0.1, "month_usd": 1.0}]
+
+    def slow_post(*a, **k):
+        _t.sleep(0.2)
+        return Resp()
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", slow_post)
+    errors = []
+
+    def worker():
+        try:
+            b.check("easy_explain")
+        except b.BudgetExceeded as e:
+            errors.append(str(e))
+
+    ts = [threading.Thread(target=worker) for _ in range(6)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert errors == []
