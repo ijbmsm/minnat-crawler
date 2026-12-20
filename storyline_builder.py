@@ -26,6 +26,7 @@ from decisive import is_decisive
 from storyline_author import author
 from storyline_discover import group_events, group_keywords
 from storyline_flow import has_flow_column, write_flow
+from slug_drift import slug_drifted
 from storyline_shape import (
     chapter_grade, event_grade, split_chapters, story_status, when_label,
 )
@@ -120,7 +121,7 @@ def _load_existing(client) -> tuple[dict, bool]:
     """
     try:
         rows = fetch_all(lambda a, b: client.table("storylines").select(
-            "id, slug, authored_at, updated_at, fingerprint, group_key, hidden").order("id").range(a, b).execute().data)
+            "id, slug, title, authored_at, updated_at, fingerprint, group_key, hidden").order("id").range(a, b).execute().data)
         # group_key 가 아직 안 채워진 기존 행은 slug 로 남겨둔다 (한 번 돌면 채워진다)
         idx = {}
         for r in rows:
@@ -307,8 +308,18 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
 
         # slug 는 검색 유입의 주소다. **한 번 정하면 안 바꾼다.**
         # 기존 사안이면 그 주소를 그대로 쓴다 — 바꾸면 들어오던 링크가 죽는다.
+        # 단, 사안이 다른 일로 옮겨 가 읽을 수 있는 옛 주소가 엉뚱한 일을 말하게 되면 새 주소를 내주고
+        # 옛 주소는 별칭으로 남긴다 — 사이트가 옛 주소를 새 주소로 넘긴다 (slug_drift.py, minnat 054).
+        moved_from = None
         if prior:
             slug = prior["slug"]
+            if _has_fp and slug_drifted(slug, prior.get("title"), draft.get("title")):
+                moved_from = slug
+                slug = draft.get("slug") or make_slug(label, label)
+                if slug == moved_from:
+                    slug = make_slug(label, label)
+                print(f"  [storyline] 제목이 바뀌어 주소를 새로 냄: {moved_from} → {slug} "
+                      f"({prior.get('title')!r} → {draft.get('title')!r})")
         elif _has_fp:
             # group_key 로 신원을 잡으므로 slug 는 읽을 수 있는 쪽을 쓴다
             slug = draft.get("slug") or make_slug(label, label)
@@ -374,6 +385,8 @@ def build(apply: bool, rewrite: bool = False, relink: bool = False,
                 kept_ids |= covering_story_ids(client, [a.get("id") for a in articles])
             continue
         db_slugs.add(slug)
+        if moved_from and moved_from != slug:
+            _alias_old_slug(client, story_id, moved_from, slug)
         made += 1
         print(f"  [ok] {slug:28s} {draft['title'][:36]}")
 
@@ -573,6 +586,22 @@ def _first_date(events: list[dict]) -> str | None:
     from storyline_shape import event_date, parse_date
     dates = sorted(d for d in (parse_date(event_date(e)) for e in events) if d)
     return dates[0].date().isoformat() if dates else None
+
+
+def _alias_old_slug(client, story_id: str, old: str, new: str) -> None:
+    """옛 주소를 별칭으로 남기고, 옛 주소를 들고 있는 게시판 반응·후보 행을 새 주소로 옮긴다.
+    별칭 표(minnat 054)가 없으면 옛 주소가 404 가 되므로 크게 알린다."""
+    try:
+        client.table("storyline_slug_aliases").upsert(
+            {"alias": old, "storyline_id": story_id}, on_conflict="alias").execute()
+    except Exception as e:
+        print(f"  [storyline] ⚠ 옛 주소 별칭 저장 실패 ({old} → {new}): {str(e)[:100]}")
+        return
+    for table in ("community_posts", "community_reactions", "storyline_candidates"):
+        try:
+            client.table(table).update({"storyline_slug": new}).eq("storyline_slug", old).execute()
+        except Exception as e:
+            print(f"  [storyline] {table} 주소 옮기기 실패 ({old}): {str(e)[:80]}")
 
 
 def _upsert_story(client, existing: dict | None, payload: dict) -> str:
