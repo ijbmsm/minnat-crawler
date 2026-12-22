@@ -377,9 +377,8 @@ def analyze_article(
 
     LAST_SKIP["reason"] = None
 
-    # 입법 기사 → 키워드 결정론적 판정 (LLM은 actor/camp만)
-    text = f"{title} {content}"
-    leg_stage = detect_legislative_stage(text)
+    # 입법 기사 → 제목 키워드로 결정론적 판정 (LLM은 actor/camp만). 본문은 안 본다 — 다른 법안 이야기가 섞인다
+    leg_stage = detect_legislative_stage(title)
 
     system_prompt = build_system_prompt()
 

@@ -1,5 +1,6 @@
 """민낯 크롤러 설정 v1.1"""
 import os
+import re
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -271,13 +272,25 @@ def media_from_url(url: str) -> str:
 
 
 # ── 입법 단계 키워드 ──
+# 제목에서만 찾는다. 본문에는 다른 법안·탄핵안의 "본회의 통과", 시행령의 "시행" 같은 말이 섞여
+# 발의·상정 기사가 '본회의 가결'·'법률 시행'으로 올라갔다 (2026-12-22 확인: 30일 bill_* 23건 중 11건).
 LEGISLATIVE_STAGE_KEYWORDS = {
     "bill_enforced": ["시행", "발효", "효력 발생"],
     "bill_promulgated": ["공포", "관보 게재"],
-    "bill_plenary": ["본회의 가결", "본회의 통과", "본회의 의결"],
-    "bill_committee": ["상임위 통과", "위원회 의결", "소위 가결"],
-    "bill_proposed": ["발의", "제안", "제출", "법안 마련", "개정안"],
+    "bill_plenary": ["본회의 가결", "본회의 통과", "본회의 의결", "본회의서 가결", "본회의서 통과", "본회의서 의결",
+                     "국회 통과", "국회 의결", "국회서 통과", "국회 가결"],
+    "bill_committee": [],  # 아래 _COMMITTEE_RE 로 본다 (행안위·국토소위처럼 위원회 이름이 여러 가지다)
+    "bill_proposed": ["발의", "법안 마련", "개정안", "제정안"],
 }
+# "행안위 통과", "법안소위 원안 의결" 처럼 위원회 이름 + (한 단어) + 통과·의결·가결
+_COMMITTEE_RE = re.compile(r"(?:상임위|위원회|소위|[가-힣]{1,3}위)\s(?:[가-힣]{1,4}\s)?(?:통과|의결|가결)")
+# 아직 안 된 일이라는 말 — 있으면 통과·공포·시행 단계로 올리지 않는다 ("본회의 의결 촉구", "시행 앞두고", "시행 유예")
+_NOT_YET = ("촉구", "추진", "요구", "예정", "앞두고", "목표", "계획", "검토", "유예", "상정", "계류", "무산", "부결", "처리 밝혀", "반대", "반발")
+# "시행" 이 법률 시행이 아닌 말 — 지우고 찾는다
+_NOT_ENFORCED = ("시행령", "시행규칙", "시행세칙", "시행착오", "시행사", "시행 예정", "시행키로", "시행 방침")
+# 법안 이야기라는 표시 — 없으면 단계 말이 있어도 법안 기사로 보지 않는다.
+# "OO법"·"3법"은 잡고, 불법·위법·방법·법사위 같은 말은 잡지 않는다
+_BILL_MARKER_RE = re.compile(r"개정안|제정안|법안|법률|조례|동의안|(?<![불위합편방탈적])법(?=[\s,·…'\"」』)]|$|이|을|은|도|과|와)")
 
 # ── 금지 표현 (expression filter) ──
 BANNED_EXPRESSIONS = [
@@ -292,9 +305,17 @@ EVIDENCE_KEYWORDS = [
 ]
 
 
-def detect_legislative_stage(text: str) -> str | None:
-    """텍스트에서 입법 단계를 결정론적으로 판정한다."""
+def detect_legislative_stage(title: str) -> str | None:
+    """기사 제목에서 입법 단계를 결정론적으로 판정한다. 본문은 보지 않는다."""
+    t = title or ""
+    for w in _NOT_ENFORCED:
+        t = t.replace(w, " ")
+    if not _BILL_MARKER_RE.search(t):
+        return None
+    not_yet = any(w in t for w in _NOT_YET)
     for stage, keywords in LEGISLATIVE_STAGE_KEYWORDS.items():
-        if any(kw in text for kw in keywords):
+        if not_yet and stage != "bill_proposed":
+            continue
+        if any(kw in t for kw in keywords) or (stage == "bill_committee" and _COMMITTEE_RE.search(t)):
             return stage
     return None
