@@ -76,3 +76,18 @@ def test_unchanged_party_name_is_not_rewritten(monkeypatch):
     members = [{"name": "김의원", "party_name": "더불어민주당", "camp": "blue", "position": "의원"}]
     store = _run(monkeypatch, existing, members)
     assert "update" not in store
+
+
+def test_satellite_party_is_shown_as_merged_party(monkeypatch):
+    existing = [{"id": "x1", "name": "비례의원", "party_id": "P-RED", "position": "의원", "party_name": "국민의미래"}]
+    members = [{"name": "비례의원", "party_name": "국민의미래", "camp": "red", "position": "의원"}]
+    store = _run(monkeypatch, existing, members)
+    assert store["update"] == [("x1", {"party_name": "국민의힘"})]
+
+
+def test_mixed_satellite_party_is_left_blank(monkeypatch):
+    # 더불어민주연합 몫에는 진보당·기본소득당 의원도 있어 한 이름으로 못 바꾼다
+    existing = [{"id": "x1", "name": "비례의원", "party_id": "P-BLUE", "position": "의원", "party_name": None}]
+    members = [{"name": "비례의원", "party_name": "더불어민주연합", "camp": "blue", "position": "의원"}]
+    store = _run(monkeypatch, existing, members)
+    assert "update" not in store
