@@ -43,7 +43,7 @@ jobs:
             probe) python community_reactions.py probe ;;
             aggregate) python community_reactions.py aggregate --apply ;;
             eval) python community_reactions.py eval ;;
-            sources) python tools/probe_pages.py probe_out ;;
+            sources) python tools/discover.py ;;
           esac
       - if: env.MODE == 'sources'
         uses: actions/upload-artifact@v4
