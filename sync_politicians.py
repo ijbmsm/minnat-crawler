@@ -143,7 +143,7 @@ def sync_to_db() -> None:
 
     # 기존 정치인 조회 (이름 기준 — 동명이인은 한 행으로 합쳐진다.
     # 22대 범위에서 이름→진영 충돌이 0건임을 확인했으므로 안전하다.)
-    existing = client.table("politicians").select("id, name, party_id, position").execute()
+    existing = client.table("politicians").select("id, name, party_id, position, party_name").execute()
     by_name = {row["name"]: row for row in existing.data}
 
     # 1. 국회의원 수집
@@ -165,6 +165,7 @@ def sync_to_db() -> None:
             **base,
             "name": o["name"],
             "camp": PARTY_CAMP.get(o["party"], ""),
+            "party_name": o["party"],
             "position": o["position"],
         }
 
@@ -183,6 +184,7 @@ def sync_to_db() -> None:
                 "name": name,
                 "party_id": party_id,
                 "position": m.get("position", "의원"),
+                "party_name": m.get("party_name"),
                 "region": m.get("region"),
                 "active": True,
             })
@@ -194,6 +196,9 @@ def sync_to_db() -> None:
             changes["party_id"] = party_id
         if m.get("position") and row.get("position") != m["position"]:
             changes["position"] = m["position"]
+        # 화면 표기용 실제 정당명(057). parties 는 진영마다 한 줄이라 조국혁신당도 '더불어민주당'으로 나왔다.
+        if m.get("party_name") and row.get("party_name") != m["party_name"]:
+            changes["party_name"] = m["party_name"]
         if changes:
             to_update.append((row["id"], changes))
 
