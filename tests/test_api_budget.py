@@ -115,3 +115,35 @@ def test_여러_스레드가_처음_읽어도_합계를_모른다고_건너뛰�
     for t in ts:
         t.join()
     assert errors == []
+
+
+def test_커뮤니티_반응은_자기_몫까지_따로_쓴다(monkeypatch):
+    """2026-12-22: 하루 한도에 $0.32 를 더해 커뮤니티 반응 몫으로 둔다. 다른 기능 몫은 줄지 않는다."""
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("MINNAT_AI_REACTIONS_DAY_USD", raising=False)
+    monkeypatch.setattr(b, "default_limits", lambda today=None: (0.9, 14.0))
+    led = b.Ledger()
+    monkeypatch.setattr(b, "LEDGER", led)
+    led.local_unsynced = 0.85            # 다른 기능이 이미 4순위 문(0.315)을 넘겼다
+    with pytest.raises(b.BudgetExceeded):
+        b.check("radar")
+    b.check("community_reactions")       # 그래도 자기 몫은 쓸 수 있다
+    led.record("community_reactions", "claude-haiku-5-5", None, 0.30)
+    b.check("community_reactions")
+    b.check("analyzer")                  # 반응에 쓴 0.30 은 다른 기능 하루 계산에서 빠진다 (0.85 < 0.9)
+    led.record("community_reactions", "claude-haiku-5-5", None, 0.05)
+    with pytest.raises(b.BudgetExceeded):
+        b.check("community_reactions")   # 몫(0.32)을 다 쓰면 다시 4순위 문
+    # 이번 달 전체 한도는 몫이 있어도 지킨다
+    led2 = b.Ledger()
+    monkeypatch.setattr(b, "LEDGER", led2)
+    led2.local_unsynced = 14.0
+    with pytest.raises(b.BudgetExceeded):
+        b.check("community_reactions")
+
+
+def test_반응_몫은_환경변수로_끈다(monkeypatch):
+    monkeypatch.setenv("MINNAT_AI_REACTIONS_DAY_USD", "0")
+    assert b.default_reserves() == {}
+    monkeypatch.setenv("MINNAT_AI_REACTIONS_DAY_USD", "0.5")
+    assert b.default_reserves() == {"community_reactions": 0.5}

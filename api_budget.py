@@ -20,6 +20,12 @@
 
 한도는 환경변수로 바꾼다: MINNAT_AI_DAY_USD, MINNAT_AI_MONTH_USD (달러).
 기본값은 아래 default_limits().
+
+- 따로 떼어 둔 몫(RESERVES): 2026-12-22 운영자가 "하루 AI 예산을 $0.32 더 올려 커뮤니티 반응에 쓰라" 고 했다.
+  커뮤니티 반응은 4순위라 매일 다른 기능이 하루 한도의 35% 를 먼저 채워 12-16 부터 한 번도 돌지 못했다.
+  그래서 이 기능은 하루 자기 몫($0.32)까지는 우선순위 문을 거치지 않고 쓰고, 그 돈은 다른 기능의 하루 한도
+  계산에서 뺀다(하루 한도가 그만큼 늘어난 것과 같다). 이번 달 전체 한도는 그대로라, 한도에 닿으면 모두 멈춘다.
+  몫은 MINNAT_AI_REACTIONS_DAY_USD 로 바꾼다(0 이면 없앰).
 """
 from __future__ import annotations
 
@@ -52,6 +58,12 @@ PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-4-5-20251001": (1.00, 5.00),
 }
 WEB_SEARCH_USD = 0.01   # 웹 검색 1회
+
+
+def default_reserves() -> dict[str, float]:
+    """기능별로 따로 떼어 둔 하루 몫 (달러). 위 설명의 RESERVES."""
+    r = float(os.environ.get("MINNAT_AI_REACTIONS_DAY_USD") or 0.32)
+    return {"community_reactions": r} if r > 0 else {}
 
 
 class BudgetExceeded(Exception):
@@ -116,6 +128,7 @@ class Ledger:
         self.read_at = 0.0
         self.db_ok = False
         self.day = None
+        self.feature_day: dict[str, float] = {}   # 몫을 떼어 둔 기능의 오늘 지출 (DB + 이 실행)
         # 여러 스레드가 동시에 처음 읽을 때, 첫 스레드가 읽는 동안 나머지가 "아직 못 읽음"을
         # "합계를 모름"으로 보고 건너뛰던 문제(2026-12-18, 쉽게 보기 워커 6개) — 읽기를 한 줄로 세운다.
         self._lock = threading.Lock()
@@ -137,6 +150,7 @@ class Ledger:
         today = datetime.now(timezone.utc).date()
         if self.day != today:
             self.day, self.read_at = today, 0.0
+            self.feature_day = {}
         if not force and time.time() - self.read_at < self.REFRESH_SEC:
             return
         self.read_at = time.time()
@@ -158,6 +172,18 @@ class Ledger:
             if self.db_ok or self.read_at:
                 print(f"  [예산] 지출 합계를 못 읽었다 — 중요한 호출만 허용: {str(e)[:100]}")
             self.db_ok = False
+            return
+        for f, cap in default_reserves().items():
+            try:
+                import httpx
+                fr = httpx.get(f"{base}/rest/v1/api_spend", headers=headers, timeout=10,
+                               params={"day": f"eq.{today.isoformat()}", "feature": f"eq.{f}", "select": "cost_usd"})
+                fr.raise_for_status()
+                self.feature_day[f] = sum(float(x.get("cost_usd") or 0) for x in fr.json() or [])
+            except Exception as e:  # noqa: BLE001
+                # 몫을 얼마 썼는지 모르면 다 쓴 것으로 본다 (모르는 채로 더 쓰지 않는다)
+                self.feature_day[f] = max(self.feature_day.get(f, 0.0), cap)
+                print(f"  [예산] {f} 몫 지출을 못 읽었다 — 몫은 쓰지 않는다: {str(e)[:80]}")
 
     def spent(self) -> tuple[float, float]:
         return self.db_day + self.local_unsynced, self.db_month + self.local_unsynced
@@ -185,6 +211,11 @@ class Ledger:
             self.db_month += cost
         else:
             self.local_unsynced += cost
+        if feature in default_reserves():
+            self.feature_day[feature] = self.feature_day.get(feature, 0.0) + cost
+
+    def feature_spent(self, feature: str) -> float:
+        return self.feature_day.get(feature, 0.0)
 
 
 LEDGER = Ledger()
@@ -200,6 +231,14 @@ def check(feature: str) -> None:
         # 합계를 모르면 덜 중요한 호출은 하지 않는다 — 모르는 채로 쓰는 게 더 비싸다
         raise BudgetExceeded(f"{feature}: 지출 합계를 몰라 건너뜀")
     day, month = LEDGER.spent()
+    reserves = default_reserves()
+    if feature in reserves and LEDGER.feature_spent(feature) < reserves[feature]:
+        # 자기 몫 안에서는 우선순위 문을 거치지 않는다. 이번 달 전체 한도만 지킨다
+        if month >= month_lim:
+            raise BudgetExceeded(f"{feature}: 이번 달 ${month:.2f} / 한도 ${month_lim:.2f}")
+        return
+    # 떼어 둔 몫으로 쓴 돈은 다른 기능의 하루 계산에서 뺀다 (하루 한도가 몫만큼 늘어난 셈)
+    day -= sum(min(LEDGER.feature_spent(f), r) for f, r in reserves.items())
     if day >= day_lim * share:
         raise BudgetExceeded(f"{feature}(우선순위 {tier}): 오늘 ${day:.2f} / 한도 ${day_lim * share:.2f}")
     if month >= month_lim * share:
