@@ -43,5 +43,11 @@ jobs:
             probe) python community_reactions.py probe ;;
             aggregate) python community_reactions.py aggregate --apply ;;
             eval) python community_reactions.py eval ;;
-            sources) python tools/probe_sources.py ;;
+            sources) python tools/probe_pages.py probe_out ;;
           esac
+      - if: env.MODE == 'sources'
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-pages
+          path: probe_out
+          retention-days: 3
