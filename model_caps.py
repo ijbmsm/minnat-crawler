@@ -66,10 +66,11 @@ def log_usage(label: str, message, model: str) -> float:
     cr = getattr(u, "cache_read_input_tokens", 0) or 0
     cw = getattr(u, "cache_creation_input_tokens", 0) or 0
     pin, pout = PRICES.get(model, PRICES[QUALITY_MODEL])
-    cost = (inp * pin + cr * pin * 0.1 + cw * pin * 1.25 + out * pout) / 1_000_000
+    from api_budget import cache_read_mult
+    cost = (inp * pin + cr * pin * cache_read_mult(model) + cw * pin * 1.25 + out * pout) / 1_000_000
     tot = _RUN_COST.setdefault(label, [0, 0, 0, 0.0])
     tot[0] += 1; tot[1] += inp + cr + cw; tot[2] += out; tot[3] += cost
-    print(f"  [usage] {label} {model} in={inp} cacheRead={cr} out={out} "
+    print(f"  [usage] {label} {model} in={inp} cacheRead={cr} cacheWrite={cw} out={out} "
           f"stop={getattr(message, 'stop_reason', None)} 약 ${cost:.4f}")
     return cost
 
@@ -97,6 +98,35 @@ def write_effort(model: str) -> dict:
 # 모듈이 이걸 거친다.
 import api_budget as _api_budget
 _api_budget.install()
+
+
+# ── 프롬프트 캐시 ────────────────────────────────────────────────────────────
+# 2026-12-22: Console 캐시 화면에서 Sonnet 5.5 입력의 12.5% 만 캐시로 나갔다. 크롤러에서 캐시를
+# 다는 곳이 기사 분류(analyzer)·집필(writer) 둘뿐이었다. 관계 판정·사안 원고·흐름·레이더·
+# 커뮤니티 반응·큰 이슈·쉽게 보기는 같은 시스템 프롬프트를 한 실행에서 수십 번 보내면서 매번 제값을 냈다.
+#
+# 캐시는 앞에서부터 바이트가 같은 만큼만 맞는다(도구 → system → messages 순). 그래서
+#   - system 은 바뀌지 않는 문자열만 넣고 끝에 표시를 단다 (cached_system)
+#   - 한 실행 안에서 여러 번 같은 덩어리(예: 사안 목록)가 user 앞에 오면, 그 덩어리 끝에도 단다 (cached_prefix)
+# 최소 길이는 Sonnet 5.5·Haiku 5.5 모두 512 토큰이다. 그보다 짧으면 표시가 조용히 무시된다(돈도 안 든다).
+# 쓰기는 입력값의 1.25배, 읽기는 Sonnet 5.5 0.05배·Haiku 5.5 0.1배. 5분 안에 같은 앞부분을 한 번만
+# 다시 보내도 이득이다. ⚠️ 날짜·사람 이름 같은 바뀌는 값을 system 이나 표시 앞쪽에 넣지 않는다.
+
+CACHE = {"type": "ephemeral"}
+
+
+def cached_system(text: str) -> list[dict]:
+    """바뀌지 않는 system 프롬프트를 캐시 표시가 붙은 블록으로 싼다. 글자는 그대로다."""
+    return [{"type": "text", "text": text, "cache_control": dict(CACHE)}]
+
+
+def cached_prefix(shared: str, rest: str) -> list[dict]:
+    """user 내용을 [같은 실행에서 되풀이되는 앞부분 | 매번 다른 뒷부분] 두 블록으로 나눈다.
+    이어 붙이면 원래 문자열과 같다. 앞부분 끝에 캐시 표시를 단다."""
+    blocks = [{"type": "text", "text": shared, "cache_control": dict(CACHE)}]
+    if rest:
+        blocks.append({"type": "text", "text": rest})
+    return blocks
 
 
 def text_of(message) -> str:

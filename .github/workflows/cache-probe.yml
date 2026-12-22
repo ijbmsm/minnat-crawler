@@ -1,0 +1,26 @@
+name: 프롬프트 캐시 점검
+
+# 시스템 프롬프트 토큰 수(무료)와, 예산 문 안에서 소량 호출 두 쌍으로 캐시 읽기를 확인한다.
+# 손으로만 돌린다. 이 브랜치를 올릴 때는 한 번 돈다(머지 전 확인용).
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/prompt-cache]
+    paths: [tools/cache_probe.py, .github/workflows/cache-probe.yml]
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python tools/cache_probe.py --live

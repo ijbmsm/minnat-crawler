@@ -338,12 +338,12 @@ def clean_judgement(raw: dict, n_titles: int) -> dict | None:
 
 
 def judge(titles: list[str]) -> dict | None:
-    from model_caps import FAST_MODEL, json_output, no_thinking_kwargs, text_of
+    from model_caps import FAST_MODEL, cached_system, json_output, no_thinking_kwargs, text_of
     from storyline_flow import _get_client
     lines = "\n".join(f"[{i}] {t}" for i, t in enumerate(titles[:60]))
     try:
         resp = _get_client().messages.create(
-            model=FAST_MODEL, max_tokens=1500, system=JUDGE_SYSTEM,
+            model=FAST_MODEL, max_tokens=1500, system=cached_system(JUDGE_SYSTEM),
             messages=[{"role": "user", "content": f"제목 {min(len(titles), 60)}개\n{lines}"}],
             output_config=json_output(JUDGE_SCHEMA), **no_thinking_kwargs(FAST_MODEL),
         )

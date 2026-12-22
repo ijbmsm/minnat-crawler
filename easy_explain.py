@@ -166,18 +166,18 @@ def cost_line() -> str:
 
 def call_json(model: str, system: str, prompt: str, schema: dict, max_tokens: int = 4000) -> dict | None:
     """structured outputs 로 JSON 하나를 받는다. 거절이면 대체 모델로 한 번 더. 실패하면 None."""
-    from model_caps import QUALITY_FALLBACK_MODEL, is_refusal, json_output, no_thinking_kwargs, text_of
+    from model_caps import QUALITY_FALLBACK_MODEL, cached_system, is_refusal, json_output, no_thinking_kwargs, text_of
     for attempt, m in enumerate((model, model)):
         try:
             resp = _get_client().messages.create(
-                model=m, max_tokens=max_tokens, system=system,
+                model=m, max_tokens=max_tokens, system=cached_system(system),
                 messages=[{"role": "user", "content": prompt}],
                 output_config=json_output(schema), **no_thinking_kwargs(m),
             )
             _note_usage(m, resp)
             if is_refusal(resp) and m != QUALITY_FALLBACK_MODEL:
                 resp = _get_client().messages.create(
-                    model=QUALITY_FALLBACK_MODEL, max_tokens=max_tokens, system=system,
+                    model=QUALITY_FALLBACK_MODEL, max_tokens=max_tokens, system=cached_system(system),
                     messages=[{"role": "user", "content": prompt}],
                     output_config=json_output(schema),
                 )
