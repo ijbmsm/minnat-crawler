@@ -32,6 +32,23 @@ PARTY_CAMP = {
     "새로운미래": "red",
 }
 
+# 화면 표기용 정당명 보정 (party_name 만, 진영 판정과 무관).
+# 22대 비례대표는 국회 API 가 2024 위성정당 이름을 마지막 당적으로 돌려준다.
+# - 국민의미래: 2024-05 국민의힘에 통째로 합쳐졌다 → 국민의힘
+# - 더불어민주연합: 진보당·기본소득당·사회민주당 몫 의원이 섞여 있어 한 이름으로 바꿀 수 없다
+#   → None(표기는 사이트가 예전처럼 진영 쪽 정당 이름으로 돌아간다)
+DISPLAY_PARTY = {
+    "국민의미래": "국민의힘",
+    "더불어민주연합": None,
+}
+
+
+def _display_party(party: str | None) -> str | None:
+    if not party:
+        return None
+    return DISPLAY_PARTY.get(party, party)
+
+
 # 정부 주요 직책자 (수동)
 GOVERNMENT_OFFICIALS = [
     {"name": "이재명", "party": "더불어민주당", "position": "대통령"},
@@ -184,7 +201,7 @@ def sync_to_db() -> None:
                 "name": name,
                 "party_id": party_id,
                 "position": m.get("position", "의원"),
-                "party_name": m.get("party_name"),
+                "party_name": _display_party(m.get("party_name")),
                 "region": m.get("region"),
                 "active": True,
             })
@@ -197,8 +214,9 @@ def sync_to_db() -> None:
         if m.get("position") and row.get("position") != m["position"]:
             changes["position"] = m["position"]
         # 화면 표기용 실제 정당명(057). parties 는 진영마다 한 줄이라 조국혁신당도 '더불어민주당'으로 나왔다.
-        if m.get("party_name") and row.get("party_name") != m["party_name"]:
-            changes["party_name"] = m["party_name"]
+        shown = _display_party(m.get("party_name"))
+        if "party_name" in m and row.get("party_name") != shown:
+            changes["party_name"] = shown
         if changes:
             to_update.append((row["id"], changes))
 
