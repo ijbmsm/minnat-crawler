@@ -1,0 +1,48 @@
+name: 대통령 공약 이행 갱신
+
+# 재임 중인 대통령 공약의 관련 기사를 모으고, 확정 보도가 매체 2곳 이상이면 상태를 앞으로 옮긴다
+# (promises.py). 제목 규칙만 쓴다 — API 호출 없음. 하루 두 번이면 충분하다.
+on:
+  schedule:
+    - cron: '40 21 * * *'   # 06:40 KST
+    - cron: '40 9 * * *'    # 18:40 KST
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run: 저장 / dry-run: 출력만 / backfill: 지난 기사로 관련 소식만 채움"
+        type: choice
+        options: [run, dry-run, backfill]
+        default: run
+      days:
+        description: "backfill 때 며칠 전까지"
+        required: false
+        default: "400"
+
+concurrency:
+  group: promises
+  cancel-in-progress: false
+
+jobs:
+  promises:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      MODE: ${{ inputs.mode || 'run' }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_promises.py
+      - name: 실행
+        run: |
+          case "$MODE" in
+            run) python promises.py --apply ;;
+            dry-run) python promises.py ;;
+            backfill) python promises.py --apply --days "${{ inputs.days || '400' }}" ;;
+          esac
