@@ -29,6 +29,7 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: unused   # config.py 가 이 값을 요구한다. promises.py 는 API 를 부르지 않는다
       MODE: ${{ inputs.mode || 'run' }}
       PYTHONUNBUFFERED: "1"
     steps:
