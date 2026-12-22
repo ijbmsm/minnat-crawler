@@ -37,7 +37,7 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 
-from model_caps import FAST_MODEL, QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, log_usage, no_thinking_kwargs, text_of
+from model_caps import FAST_MODEL, QUALITY_FALLBACK_MODEL, QUALITY_MODEL, cached_system, is_refusal, json_output, log_usage, no_thinking_kwargs, text_of
 
 # 2026-12-16 예산: Sonnet → Haiku 5.5, adaptive 생각 켬. 독자가 읽는 글이 아니라 판정이고,
 # 받아들이는 조건(원문 그대로 인용·확신·날짜 방향)은 모델과 상관없이 여기서 검사한다.
@@ -210,7 +210,7 @@ def _request(model: str, anchor: dict, candidates: list[dict]):
     resp = _anthropic().messages.create(
         model=model,
         max_tokens=16000 if THINKING == "on" else 6000,
-        system=SYSTEM,
+        system=cached_system(SYSTEM),
         messages=[{"role": "user", "content": build_prompt(anchor, candidates)}],
         output_config={**json_output(OUTPUT_SCHEMA), **({"effort": EFFORT} if EFFORT else {})},
         **({"thinking": {"type": "adaptive"}} if THINKING == "on" else no_thinking_kwargs(model)),

@@ -26,7 +26,7 @@ import anthropic
 
 from config import ANTHROPIC_API_KEY
 from expression_filter import filter_expression
-from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, is_refusal, json_output, log_usage, text_of, write_effort
+from model_caps import QUALITY_FALLBACK_MODEL, QUALITY_MODEL, cached_system, is_refusal, json_output, log_usage, text_of, write_effort
 from storyline_structure import STAGE_GUIDE, STAGES, chapter_stage, check_structure, lead_paragraphs
 
 client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
@@ -297,7 +297,7 @@ def _request(model: str, chapters: list[dict], status: str, max_tokens: int, fee
     resp = client.messages.create(
         model=model,
         max_tokens=max_tokens,
-        system=SYSTEM,
+        system=cached_system(SYSTEM),
         messages=[{"role": "user", "content": build_prompt(chapters, status, feedback)}],
         output_config={**json_output(OUTPUT_SCHEMA), **write_effort(model)},
     )

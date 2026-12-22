@@ -147,3 +147,13 @@ def test_반응_몫은_환경변수로_끈다(monkeypatch):
     assert b.default_reserves() == {}
     monkeypatch.setenv("MINNAT_AI_REACTIONS_DAY_USD", "0.5")
     assert b.default_reserves() == {"community_reactions": 0.5}
+
+
+def test_캐시_읽기_단가():
+    # Sonnet 5.5 캐시 읽기는 입력값의 0.05배, Haiku 5.5 는 0.1배
+    def m(model, cr=0, cw=0):
+        return N(model=model, usage=N(input_tokens=0, output_tokens=0, cache_read_input_tokens=cr,
+                                      cache_creation_input_tokens=cw, server_tool_use=None))
+    assert b.cost_of(m("claude-sonnet-5-5", cr=1_000_000)) == pytest.approx(0.10)
+    assert b.cost_of(m("claude-haiku-5-5", cr=1_000_000)) == pytest.approx(0.01)
+    assert b.cost_of(m("claude-sonnet-5-5", cw=1_000_000)) == pytest.approx(2.50)
