@@ -297,7 +297,8 @@ def passes_gate(st: dict) -> bool:
 _JOSA = ("에서는", "에서", "으로", "에게", "까지", "부터", "들이", "들은", "들을", "들의", "들", "은", "는", "이", "가",
          "을", "를", "에", "의", "도", "로", "와", "과", "만")
 _STOP = {"속보", "단독", "종합", "영상", "사진", "포토", "오늘", "어제", "근황", "논란", "반응", "그리고", "하지만",
-         "이유", "결국", "정말", "진짜", "이번", "지금", "관련", "있다", "없다", "했다", "한다", "된다"}
+         "이유", "결국", "정말", "진짜", "이번", "지금", "관련", "있다", "없다", "했다", "한다", "된다", "만에", "까지",
+         "jpg", "gif", "jpe", "jpeg", "mp4"}
 
 
 def content_words(title: str) -> set[str]:
@@ -308,14 +309,15 @@ def content_words(title: str) -> set[str]:
             if w.endswith(j) and len(w) - len(j) >= 2:
                 w = w[: -len(j)]
                 break
-        if w not in _STOP and not w.isdigit():
+        if w not in _STOP and not w[0].isdigit():
             out.add(w.lower())
     return out
 
 
 def shared_words(a: set[str], b: set[str]) -> set[str]:
-    """b 쪽 낱말 가운데 a 와 겹치는 것. '시국선언'과 '시국선언문'처럼 한쪽이 다른 쪽의 앞부분이면 같은 낱말로 본다."""
-    return {y for y in b if any(x == y or (min(len(x), len(y)) >= 2 and (x.startswith(y) or y.startswith(x))) for x in a)}
+    """b 쪽 낱말 가운데 a 와 겹치는 것. '시국선언'과 '시국선언문'처럼 한쪽이 다른 쪽의 앞부분이면 같은 낱말로 본다.
+    앞부분 맞춤은 세 글자 이상일 때만 — 두 글자('부산'·'부산슈퍼')로 맞추면 엉뚱한 기사가 붙는다(echo-probe 2026-12-22)."""
+    return {y for y in b if any(x == y or (min(len(x), len(y)) >= 3 and (x.startswith(y) or y.startswith(x))) for x in a)}
 
 
 def echo_groups(recent: list[dict], now: datetime, skip_urls: set[str] = frozenset()) -> list[list[dict]]:
@@ -335,7 +337,7 @@ def echo_groups(recent: list[dict], now: datetime, skip_urls: set[str] = frozens
     for i, ws in enumerate(words):
         for w in ws:
             exact[w].add(i)
-            for k in range(2, len(w) + 1):
+            for k in range(3, len(w) + 1):
                 by_prefix[w[:k]].add(i)
     fresh = [r for r in recent if r["kind"] == "community" and r.get("ai_ok", True)
              and (_dt(r.get("seen_at")) or since) >= now - timedelta(minutes=40)]
@@ -344,8 +346,8 @@ def echo_groups(recent: list[dict], now: datetime, skip_urls: set[str] = frozens
     for c in fresh:
         cands: set[int] = set()
         for x in content_words(c["title"]):
-            cands |= by_prefix.get(x, set())
-            for k in range(2, len(x) + 1):
+            cands |= exact.get(x, set()) | by_prefix.get(x, set())
+            for k in range(3, len(x) + 1):
                 cands |= exact.get(x[:k], set())
         cw = content_words(c["title"])
         hits = []
