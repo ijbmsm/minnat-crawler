@@ -251,3 +251,11 @@ Allow: /
     assert not cr.robots_path_allowed(clien, "/service/board/park?po=1")
     assert not cr.robots_path_allowed(cr.parse_robots("User-agent: *\nDisallow: /"), "/pt?page=2")
     assert cr.robots_path_allowed(cr.parse_robots("User-agent: *\nDisallow: /*.php$"), "/a.php?x=1")
+
+
+def test_pick_for_stance_round_robins_matched_sources():
+    import random
+    many = [({"id": i, "source": "ruliweb"}, 0, True) for i in range(10)]
+    few = [({"id": 100, "source": "82cook"}, 0, True), ({"id": 101, "source": "paxnet"}, 1, True)]
+    picked = cr.pick_for_stance(many + few, 3, 0, random.Random(1))
+    assert {r["source"] for r in picked} == {"82cook", "paxnet", "ruliweb"}
