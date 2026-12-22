@@ -185,3 +185,45 @@ def test_keep_of_prefers_visible_then_peak():
     assert rd.keep_of(a, b) == (b, a)
     c = {"hidden": True, "explain": None, "peak_score": 99}
     assert rd.keep_of(a, c) == (a, c)
+
+
+# ── 메아리 (2026-12-22 해외 유학생 SNS 정지 누락) ─────────────────────────────
+
+def test_content_words_strips_josa_and_stopwords():
+    assert rd.content_words("시국선언문 올린 해외 유학생들, 소셜미디어 계정 정지 당해") >= {"시국선언문", "유학생", "계정", "정지"}
+    assert "근황" not in rd.content_words("흔한 SNS 한일전 근황")
+
+
+def test_echo_pairs_late_community_post_with_day_old_news():
+    news = _n("시국선언문 올린 해외 유학생들, 소셜미디어 계정 정지 당해", "조선일보", mins=19 * 60)
+    other = [_n(f"대학가 시국선언 확산 {i}", f"o{i}", mins=60 * i) for i in range(10)] + [_n(t, "f") for t in FILLER]
+    post = _c("시국선언 참여한 유학생 SNS 줄줄이 정지", "82cook", mins=10)
+    gs = rd.echo_groups([news, post] + other, NOW)
+    assert len(gs) == 1 and gs[0][0] is post and gs[0][1] is news
+    # 6시간 문턱으로는 안 잡히던 묶음이다
+    assert rd.cluster_signals([news, post]) == []
+
+
+def test_echo_needs_a_rare_word_and_three_shared():
+    common = [_n(f"대학생 시국선언 확산 정지 계정 {i}", f"o{i}", mins=60 * i) for i in range(10)]
+    post = _c("대학생 시국선언 확산", "82cook", mins=10)          # 흔한 낱말만 겹친다
+    assert rd.echo_groups(common + [post], NOW) == []
+    news = _n("해외 유학생 계정 정지", "조선일보", mins=600)
+    weak = _c("유학생 모임 후기", "82cook", mins=10)               # 하나만 겹친다
+    assert rd.echo_groups([news, weak], NOW) == []
+
+
+def test_echo_skips_old_posts_judged_urls_and_old_news():
+    news = _n("시국선언문 올린 해외 유학생들, 소셜미디어 계정 정지 당해", "조선일보", mins=19 * 60)
+    old_post = _c("시국선언 참여한 유학생 SNS 줄줄이 정지", "82cook", mins=90)
+    assert rd.echo_groups([news, old_post], NOW) == []
+    post = _c("시국선언 참여한 유학생 SNS 줄줄이 정지", "82cook", mins=10)
+    assert rd.echo_groups([news, post], NOW, {news["url"]}) == []
+    stale = _n("시국선언문 올린 해외 유학생들, 소셜미디어 계정 정지 당해", "조선일보", mins=60 * (rd.ECHO_HOURS + 1))
+    assert rd.echo_groups([stale, post], NOW) == []
+
+
+def test_echo_born_issue_needs_more_evidence():
+    ev = {"articles": 4, "outlets": 3}
+    assert rd.publishable(ev) and not rd.publishable(ev, echo=True)
+    assert rd.publishable({"articles": 10, "outlets": 7}, echo=True)

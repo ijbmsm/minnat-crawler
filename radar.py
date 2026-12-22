@@ -73,6 +73,14 @@ DUP_MIN = 3                   # 그리고 겹친 기사가 이만큼 (작은 쪽
 REEXPLAIN_GROWTH = 1.5        # 기사 수가 이만큼 늘면 다시 쓴다
 REEXPLAIN_MIN_HOURS = 3
 MAX_EXPLAIN_ARTICLES = 36
+# 메아리 — 한 언론사가 먼저 쓰고 하루 뒤 커뮤니티에서 도는 이야기 (2026-12-22 해외 유학생 SNS 정지 누락에서)
+ECHO_HOURS = 48               # 커뮤니티 새 글과 맞춰 볼 뉴스 제목의 범위
+ECHO_MIN_SHARED = 3           # 둘이 같이 가진 내용 낱말
+ECHO_RARE_DF = 6              # 그중 하나는 이 기간 뉴스 제목에 이 수 이하로만 나온 낱말
+ECHO_JUDGE_PER_RUN = 3        # 실행마다 Haiku 판정 상한 (한 번 약 $0.0002)
+ECHO_PUBLISH_ARTICLES = 5     # 문턱을 덜 넘고 들어온 만큼 실을 때는 더 많이 확인한다
+ECHO_PUBLISH_OUTLETS = 4
+ECHO_EXPLAIN_DAILY_CAP = 8    # 메아리로 들어온 이슈의 Sonnet 설명 하루 상한 (약 $0.02 × 8). EXPLAIN_DAILY_CAP 안에서 센다
 KEEP_SIGNAL_DAYS = 7
 DELAY_SEC = 2.0
 
@@ -285,6 +293,76 @@ def passes_gate(st: dict) -> bool:
     if st["boards"] >= GATE_MIX_BOARDS and st["news_outlets"] >= GATE_MIX_OUTLETS:
         return True
     return bool(st["trend"]) and st["news_outlets"] >= 2
+
+
+_JOSA = ("에서는", "에서", "으로", "에게", "까지", "부터", "들이", "들은", "들을", "들의", "들", "은", "는", "이", "가",
+         "을", "를", "에", "의", "도", "로", "와", "과", "만")
+_STOP = {"속보", "단독", "종합", "영상", "사진", "포토", "오늘", "어제", "근황", "논란", "반응", "그리고", "하지만",
+         "이유", "결국", "정말", "진짜", "이번", "지금", "관련", "있다", "없다", "했다", "한다", "된다", "만에", "까지",
+         "jpg", "gif", "jpe", "jpeg", "mp4"}
+
+
+def content_words(title: str) -> set[str]:
+    """제목의 내용 낱말 — 조사를 떼고 두 글자 이상만. 형태소 분석 없이 거칠게."""
+    out = set()
+    for w in re.findall(r"[가-힣A-Za-z0-9]{2,}", title or ""):
+        for j in _JOSA:
+            if w.endswith(j) and len(w) - len(j) >= 2:
+                w = w[: -len(j)]
+                break
+        if w not in _STOP and not w[0].isdigit():
+            out.add(w.lower())
+    return out
+
+
+def shared_words(a: set[str], b: set[str]) -> set[str]:
+    """b 쪽 낱말 가운데 a 와 겹치는 것. '시국선언'과 '시국선언문'처럼 한쪽이 다른 쪽의 앞부분이면 같은 낱말로 본다.
+    앞부분 맞춤은 세 글자 이상일 때만 — 두 글자('부산'·'부산슈퍼')로 맞추면 엉뚱한 기사가 붙는다(echo-probe 2026-12-22)."""
+    return {y for y in b if any(x == y or (min(len(x), len(y)) >= 3 and (x.startswith(y) or y.startswith(x))) for x in a)}
+
+
+def echo_groups(recent: list[dict], now: datetime, skip_urls: set[str] = frozenset()) -> list[list[dict]]:
+    """방금 커뮤니티에 올라온 글이 지난 이틀 사이 뉴스 제목과 같은 일을 말하면 둘을 한 묶음으로 낸다.
+
+    6시간 문턱(GATE_*)은 '여러 곳에서 동시에' 늘어나는 일만 잡는다. 2026-12-21 '시국선언 해외 유학생 SNS 정지'는
+    조선일보가 먼저 쓰고(우리 RSS 에 잡힌 곳은 거기 하나) 19시간 뒤 82쿡에 올라왔다. 나머지 매체(채널A·YTN·위키트리·
+    경기일보 등)는 우리 RSS 에 없다. 제목도 '소셜미디어 계정 정지 당해' / 'SNS 줄줄이 정지' 라 bigram 유사도가
+    0.19 로 묶이지 않았다. 그래서 커뮤니티 새 글 하나를 기준으로 뉴스 제목과 내용 낱말을 맞춰 본다.
+    """
+    since = now - timedelta(hours=ECHO_HOURS)
+    news = [r for r in recent if r["kind"] == "news" and (_dt(r.get("published_at") or r.get("seen_at")) or now) >= since]
+    words = [content_words(r["title"]) for r in news]
+    df: Counter = Counter(w for ws in words for w in ws)
+    exact: dict[str, set[int]] = defaultdict(set)    # 낱말 → 뉴스 번호
+    by_prefix: dict[str, set[int]] = defaultdict(set)  # 낱말의 앞부분(두 글자 이상) → 뉴스 번호
+    for i, ws in enumerate(words):
+        for w in ws:
+            exact[w].add(i)
+            for k in range(3, len(w) + 1):
+                by_prefix[w[:k]].add(i)
+    fresh = [r for r in recent if r["kind"] == "community" and r.get("ai_ok", True)
+             and (_dt(r.get("seen_at")) or since) >= now - timedelta(minutes=40)]
+    out: list[list[dict]] = []
+    used: set[str] = set(skip_urls)
+    for c in fresh:
+        cands: set[int] = set()
+        for x in content_words(c["title"]):
+            cands |= exact.get(x, set()) | by_prefix.get(x, set())
+            for k in range(3, len(x) + 1):
+                cands |= exact.get(x[:k], set())
+        cw = content_words(c["title"])
+        hits = []
+        for i in sorted(cands):
+            r = news[i]
+            if r["url"] in used:
+                continue
+            sh = shared_words(cw, words[i])
+            if len(sh) >= ECHO_MIN_SHARED and any(df[w] <= ECHO_RARE_DF for w in sh):
+                hits.append(r)
+        if hits:
+            used |= {r["url"] for r in hits}
+            out.append([c] + hits)
+    return out
 
 
 def matches_anchors(text: str, anchors: list[str]) -> bool:
@@ -884,7 +962,9 @@ def evidence(articles: list[dict]) -> dict:
     return {"articles": len(articles), "outlets": len(outlets), "major_outlets": len(outlets & major)}
 
 
-def publishable(ev: dict) -> bool:
+def publishable(ev: dict, echo: bool = False) -> bool:
+    if echo:
+        return ev["articles"] >= ECHO_PUBLISH_ARTICLES and ev["outlets"] >= ECHO_PUBLISH_OUTLETS
     return ev["articles"] >= PUBLISH_MIN_ARTICLES and ev["outlets"] >= PUBLISH_MIN_OUTLETS
 
 
@@ -959,6 +1039,13 @@ def dedupe(client, apply: bool) -> int:
     return merged
 
 
+def echo_explains_today(client) -> int:
+    since = _iso(_now().astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0))
+    rows = (client.table("radar_issues").select("id").gte("explained_at", since).eq("signals->>via", "echo")
+            .limit(1000).execute().data or [])
+    return len(rows)
+
+
 def explains_today(client) -> int:
     since = _iso(_now().astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0))
     rows = client.table("radar_issues").select("explained_at").gte("explained_at", since).limit(1000).execute().data or []
@@ -1016,7 +1103,7 @@ def run(apply: bool) -> int:
     print(f"[radar] 신호 {dict(by_kind)}")
     if apply:
         save_signals(client, signals_new)
-        recent = load_signals(client, 30)
+        recent = load_signals(client, max(30, ECHO_HOURS))
     else:
         recent = [r | {"seen_at": _iso(started)} for r in signals_new]
     window = [r for r in recent if (_dt(r.get("published_at") or r.get("seen_at")) or started)
@@ -1038,13 +1125,26 @@ def run(apply: bool) -> int:
         else:
             fresh.append((g, st))
 
+    # 메아리: 문턱을 못 넘은 일 가운데 커뮤니티 새 글이 이틀 안 뉴스와 같은 일을 말하는 것
+    echoes: list[tuple[list[dict], dict]] = []
+    seen_echo = echo_urls_seen(client) if apply else set()
+    for g in echo_groups(recent, started, seen_echo):
+        hit = next((i for i in issues if group_matches(g, i["anchors"])), None)
+        if hit:
+            touched.setdefault(hit["id"], hit)
+            continue
+        st = cluster_stats(g, started) | {"via": "echo"}
+        echoes.append((g, st))
+
     counts = {"signals": dict(by_kind), "clusters": len(groups), "candidates": len(stats), "new": 0, "updated": 0,
-              "explained": 0, "held": 0}
+              "explained": 0, "held": 0, "echo": len(echoes), "echo_urls": []}
     judged: list[dict] = []
-    for g, st in fresh[:JUDGE_PER_RUN]:
+    for g, st in fresh[:JUDGE_PER_RUN] + echoes[:ECHO_JUDGE_PER_RUN]:
         ai_rows = [r for r in g if r["ai_ok"] and r["kind"] != "trend"]
         if len(ai_rows) < 2:
             continue
+        if st.get("via") == "echo":
+            counts["echo_urls"] += [r["url"] for r in g if r["kind"] == "news"]
         titles = [r["title"] for r in ai_rows]
         if st["trend"]:
             titles = [f"(검색어) {st['trend']['keyword']}"] + titles
@@ -1064,10 +1164,11 @@ def run(apply: bool) -> int:
         judged.append(j)
 
     budget = EXPLAIN_DAILY_CAP - (explains_today(client) if apply else 0)
+    echo_budget = ECHO_EXPLAIN_DAILY_CAP - (echo_explains_today(client) if apply else 0)
     now = _now()
 
     def refresh(issue: dict, st: dict | None, arts: list[dict] | None = None) -> None:
-        nonlocal budget
+        nonlocal budget, echo_budget
         if arts is None:
             arts = search_articles(issue["query"], issue["anchors"], now)
         ev = evidence(arts)
@@ -1096,13 +1197,15 @@ def run(apply: bool) -> int:
             upd["first_seen_at"] = _iso(min(firsts))
         if score > (issue.get("peak_score") or 0):
             upd |= {"peak_score": score, "peak_at": _iso(now)}
-        if not publishable(ev):
+        via_echo = (st or old_sig).get("via") == "echo"
+        if not publishable(ev, echo=via_echo):
             upd |= {"hidden": True, "hidden_reason": "thin"} if not issue.get("explain") else {}
             print(f"  [radar] 근거 부족 ({ev['articles']}건 {ev['outlets']}곳): {issue['title']}")
             counts["held"] += 1
-        elif needs_explain(issue, ev["articles"], now, budget):
+        elif needs_explain(issue, ev["articles"], now, min(budget, echo_budget) if via_echo else budget):
             ex, rows, info = explain(issue["title"], arts, issue.get("section"), issue.get("explain"))
             budget -= 1
+            echo_budget -= 1 if via_echo else 0
             counts["explained"] += 1
             if ex:
                 sig["explained_articles"] = ev["articles"]
@@ -1133,12 +1236,12 @@ def run(apply: bool) -> int:
             if dup in issues:
                 touched[dup["id"]] = dup
             continue
-        first = min([_dt(r.get("published_at") or r.get("seen_at")) for r in groups_for(j, fresh)] or [now])
+        first = min([_dt(r.get("published_at") or r.get("seen_at")) for r in groups_for(j, fresh + echoes)] or [now])
         row = {"slug": issue_slug(j["section"], j["anchors"], first), "title": j["title"], "section": j["section"],
                "query": j["query"], "anchors": j["anchors"], "status": "rising", "score": st["score"],
                "peak_score": st["score"], "peak_at": _iso(now), "first_seen_at": _iso(first),
                "last_seen_at": _iso(now), "hidden": True, "hidden_reason": "thin",
-               "signals": {"news_outlets": st["news_outlets"], "trend": st["trend"]}}
+               "signals": {"news_outlets": st["news_outlets"], "trend": st["trend"], "via": st.get("via")}}
         if apply:
             saved = client.table("radar_issues").upsert(row, on_conflict="slug").execute().data
             row = saved[0] if saved else row
@@ -1174,11 +1277,35 @@ def run(apply: bool) -> int:
     return 0
 
 
+def echo_urls_seen(client) -> set[str]:
+    """이틀 안에 메아리로 이미 판정한 뉴스 — 같은 기사를 실행마다 다시 묻지 않는다."""
+    since = _iso(_now() - timedelta(hours=ECHO_HOURS))
+    rows = client.table("radar_runs").select("counts").gte("started_at", since).limit(200).execute().data or []
+    return {u for r in rows for u in ((r.get("counts") or {}).get("echo_urls") or [])}
+
+
 def groups_for(j: dict, fresh: list[tuple[list[dict], dict]]) -> list[dict]:
     for g, st in fresh:
         if st is j["stats"]:
             return g
     return []
+
+
+def echo_probe(hours: int = 24) -> int:
+    """메아리 문턱이 하루에 몇 번 걸리는지 저장된 신호로만 본다. 모델 호출·저장 없음."""
+    client = _client()
+    rows = load_signals(client, hours + ECHO_HOURS)
+    now = _now()
+    total = 0
+    for k in range(hours * 2):
+        t = now - timedelta(minutes=30 * k)
+        recent = [r for r in rows if (_dt(r.get("seen_at")) or now) <= t]
+        gs = echo_groups(recent, t)
+        total += len(gs)
+        for g in gs:
+            print(f"  {t.astimezone(KST):%m-%d %H:%M} {g[0]['title'][:40]} ← {len(g) - 1}건: {g[1]['title'][:50]}")
+    print(f"[radar] 메아리 후보 {hours}시간 {total}개 (실행당 판정 상한 {ECHO_JUDGE_PER_RUN})")
+    return 0
 
 
 def probe() -> int:
@@ -1245,6 +1372,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("probe")
+    ep = sub.add_parser("echo-probe", help="저장된 신호로 메아리 후보 수만 센다(모델 호출 없음)")
+    ep.add_argument("--hours", type=int, default=24)
     r = sub.add_parser("run")
     r.add_argument("--apply", action="store_true")
     pv = sub.add_parser("preview", help="이슈 하나를 지금 규칙으로 다시 써서 출력만 한다")
@@ -1261,6 +1390,8 @@ def main() -> int:
         return 0
     if args.cmd == "probe":
         return probe()
+    if args.cmd == "echo-probe":
+        return echo_probe(args.hours)
     if args.cmd == "preview":
         return preview(args.slug)
     if args.cmd == "rewrite":
