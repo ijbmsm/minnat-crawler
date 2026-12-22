@@ -227,3 +227,10 @@ def test_echo_born_issue_needs_more_evidence():
     ev = {"articles": 4, "outlets": 3}
     assert rd.publishable(ev) and not rd.publishable(ev, echo=True)
     assert rd.publishable({"articles": 10, "outlets": 7}, echo=True)
+
+
+def test_judge_answered_flag(monkeypatch):
+    monkeypatch.setattr(rd, "_ask", lambda *a, **k: None)
+    assert rd.judge(["가", "나"]) is None and rd.JUDGE_ANSWERED is False
+    monkeypatch.setattr(rd, "_ask", lambda *a, **k: {"same_event": False})
+    assert rd.judge(["가", "나"]) is None and rd.JUDGE_ANSWERED is True

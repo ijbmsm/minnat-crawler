@@ -814,10 +814,15 @@ def _ask(model: str, system: str, prompt: str, schema: dict, max_tokens: int, th
     return None
 
 
+JUDGE_ANSWERED = False   # 마지막 judge() 가 모델 답을 받았는지 (한도·오류로 못 받으면 False)
+
+
 def judge(titles: list[str]) -> dict | None:
+    global JUDGE_ANSWERED
     from model_caps import FAST_MODEL
     lines = "\n".join(f"[{i}] {t}" for i, t in enumerate(titles[:60]))
     raw = _ask(FAST_MODEL, JUDGE_SYSTEM, f"제목 {min(len(titles), 60)}개\n{lines}", JUDGE_SCHEMA, 1200)
+    JUDGE_ANSWERED = raw is not None
     return clean_judgement(raw, min(len(titles), 60)) if raw else None
 
 
@@ -1143,12 +1148,14 @@ def run(apply: bool) -> int:
         ai_rows = [r for r in g if r["ai_ok"] and r["kind"] != "trend"]
         if len(ai_rows) < 2:
             continue
-        if st.get("via") == "echo":
-            counts["echo_urls"] += [r["url"] for r in g if r["kind"] == "news"]
         titles = [r["title"] for r in ai_rows]
         if st["trend"]:
             titles = [f"(검색어) {st['trend']['keyword']}"] + titles
         j = judge(titles)
+        # 판정을 실제로 받은 메아리만 '이미 물어봄'으로 적는다. 비용 한도로 호출이 막히면 다음 실행에 다시 묻는다
+        # (2026-12-22 첫 실행: 한도 초과로 5개 모두 실패했는데 8건이 '판정함'으로 적혀 이틀간 막힐 뻔했다)
+        if st.get("via") == "echo" and JUDGE_ANSWERED:
+            counts["echo_urls"] += [r["url"] for r in g if r["kind"] == "news"]
         if not j:
             continue
         if j["exclude"]:
