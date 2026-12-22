@@ -80,6 +80,7 @@ ECHO_RARE_DF = 6              # 그중 하나는 이 기간 뉴스 제목에 이
 ECHO_JUDGE_PER_RUN = 3        # 실행마다 Haiku 판정 상한 (한 번 약 $0.0002)
 ECHO_PUBLISH_ARTICLES = 5     # 문턱을 덜 넘고 들어온 만큼 실을 때는 더 많이 확인한다
 ECHO_PUBLISH_OUTLETS = 4
+ECHO_EXPLAIN_DAILY_CAP = 8    # 메아리로 들어온 이슈의 Sonnet 설명 하루 상한 (약 $0.02 × 8). EXPLAIN_DAILY_CAP 안에서 센다
 KEEP_SIGNAL_DAYS = 7
 DELAY_SEC = 2.0
 
@@ -1038,6 +1039,13 @@ def dedupe(client, apply: bool) -> int:
     return merged
 
 
+def echo_explains_today(client) -> int:
+    since = _iso(_now().astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0))
+    rows = (client.table("radar_issues").select("id").gte("explained_at", since).eq("signals->>via", "echo")
+            .limit(1000).execute().data or [])
+    return len(rows)
+
+
 def explains_today(client) -> int:
     since = _iso(_now().astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0))
     rows = client.table("radar_issues").select("explained_at").gte("explained_at", since).limit(1000).execute().data or []
@@ -1156,10 +1164,11 @@ def run(apply: bool) -> int:
         judged.append(j)
 
     budget = EXPLAIN_DAILY_CAP - (explains_today(client) if apply else 0)
+    echo_budget = ECHO_EXPLAIN_DAILY_CAP - (echo_explains_today(client) if apply else 0)
     now = _now()
 
     def refresh(issue: dict, st: dict | None, arts: list[dict] | None = None) -> None:
-        nonlocal budget
+        nonlocal budget, echo_budget
         if arts is None:
             arts = search_articles(issue["query"], issue["anchors"], now)
         ev = evidence(arts)
@@ -1188,13 +1197,15 @@ def run(apply: bool) -> int:
             upd["first_seen_at"] = _iso(min(firsts))
         if score > (issue.get("peak_score") or 0):
             upd |= {"peak_score": score, "peak_at": _iso(now)}
-        if not publishable(ev, echo=(st or old_sig).get("via") == "echo"):
+        via_echo = (st or old_sig).get("via") == "echo"
+        if not publishable(ev, echo=via_echo):
             upd |= {"hidden": True, "hidden_reason": "thin"} if not issue.get("explain") else {}
             print(f"  [radar] 근거 부족 ({ev['articles']}건 {ev['outlets']}곳): {issue['title']}")
             counts["held"] += 1
-        elif needs_explain(issue, ev["articles"], now, budget):
+        elif needs_explain(issue, ev["articles"], now, min(budget, echo_budget) if via_echo else budget):
             ex, rows, info = explain(issue["title"], arts, issue.get("section"), issue.get("explain"))
             budget -= 1
+            echo_budget -= 1 if via_echo else 0
             counts["explained"] += 1
             if ex:
                 sig["explained_articles"] = ev["articles"]
