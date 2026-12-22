@@ -10,7 +10,7 @@ on:
       mode:
         description: "run: 저장 / dry-run: 출력만 / probe: 첫 쪽 파싱만 / aggregate: 집계만 다시"
         type: choice
-        options: [run, dry-run, probe, aggregate, eval]
+        options: [run, dry-run, probe, aggregate, eval, sources]
         default: run
 
 concurrency:
@@ -43,4 +43,5 @@ jobs:
             probe) python community_reactions.py probe ;;
             aggregate) python community_reactions.py aggregate --apply ;;
             eval) python community_reactions.py eval ;;
+            sources) python tools/probe_sources.py ;;
           esac
