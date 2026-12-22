@@ -150,3 +150,100 @@ def test_pick_for_stance():
 def test_ppomppu_off():
     assert "ppomppu" not in cr.SOURCE_ORDER
     assert any("뽐뿌" in e["name"] for e in cr.EXCLUDED)
+
+
+def test_parse_82cook_skips_notice_and_author():
+    rows = cr.parse_82cook(_fx("82cook"), NOW)
+    assert [r["post_id"] for r in rows] == ["4271893", "4271891"]
+    a = rows[0]
+    assert a["title"] == "장관 임명 어떻게 보세요"
+    assert a["url"] == "https://www.82cook.com/entiz/read.php?bn=15&num=4271893"
+    assert a["comments"] == 6 and a["views"] == 1193
+    assert a["posted_at"] == datetime(2026, 12, 14, 14, 27, 26, tzinfo=cr.KST)
+    assert rows[1]["comments"] == 0
+    assert "테스트닉" not in str(rows) and "다른닉" not in str(rows)
+
+
+def test_parse_inven_strips_category_and_skips_notice():
+    rows = cr.parse_inven(_fx("inven"), NOW)
+    assert [r["post_id"] for r in rows] == ["2766461", "2766460"]
+    a = rows[0]
+    assert a["title"] == "청문회 오늘 끝났네"
+    assert a["comments"] == 3 and a["views"] == 1308 and a["likes"] == 2
+    assert a["posted_at"] == datetime(2026, 12, 14, 10, 26, tzinfo=cr.KST)
+    assert rows[1]["title"] == "오늘 점심 뭐 먹지" and rows[1]["posted_at"].day == 13
+    assert "테스트닉" not in str(rows)
+
+
+def test_parse_ilbe_skips_notice_ad_and_preview():
+    rows = cr.parse_ilbe(_fx("ilbe"), NOW)
+    assert [r["post_id"] for r in rows] == ["11626825899", "11626822594"]
+    a = rows[0]
+    assert a["title"] == "탄핵 표결 결과 보고" and a["comments"] == 4 and a["views"] == 1187 and a["likes"] == 2
+    assert a["url"] == "https://www.ilbe.com/view/11626825899"
+    assert "미리보기" not in str(rows) and "테스트닉" not in str(rows)
+
+
+def test_parse_instiz_main_list_only():
+    rows = cr.parse_instiz(_fx("instiz"), NOW)
+    assert [r["post_id"] for r in rows] == ["7938766", "7938765"]
+    a = rows[0]
+    assert a["title"] == '법학교수회 "탄핵소추 헌법위반"'
+    assert a["comments"] == 12 and a["views"] == 1400 and a["likes"] == 3
+    assert a["url"] == "https://www.instiz.net/pt/7938766"
+    assert rows[1]["posted_at"].day == 13
+
+
+def test_new_sources_switches():
+    # AI 봇을 막은 곳은 글 수만 센다
+    assert cr.SOURCES["instiz"]["ai"] is False and cr.SOURCES["clien"]["ai"] is False
+    assert {"82cook", "inven", "instiz"} <= set(cr.SOURCE_ORDER)
+    # 일베는 운영자가 켤 때까지 꺼 둔다
+    assert "ilbe" not in cr.SOURCE_ORDER
+    assert set(cr.SOURCES) == set(cr.PARSERS)
+
+
+def test_robots_guard(monkeypatch):
+    import httpx
+
+    class R:
+        def __init__(self, code, text=""):
+            self.status_code, self.text = code, text
+
+    pages = {
+        "https://a.example/robots.txt": R(200, "User-agent: *\nDisallow: /*?*\n"),
+        "https://b.example/robots.txt": R(404),
+        "https://c.example/robots.txt": R(403),
+    }
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: pages[url])
+    cr._ROBOTS.clear()
+    assert cr.robots_allows("https://a.example/board")
+    assert not cr.robots_allows("https://a.example/board?page=2")
+    assert cr.robots_allows("https://b.example/x?page=1")
+    assert not cr.robots_allows("https://c.example/x")
+    cr._ROBOTS.clear()
+
+
+def test_parse_robots_groups_and_wildcards():
+    text = """User-agent: GPTBot
+Disallow: /
+
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+Disallow: /
+
+User-agent: *
+Disallow: /tempfile/
+Disallow: /entiz/read.php?bn=15&num=1
+Allow: /
+"""
+    rules = cr.parse_robots(text)
+    assert cr.robots_path_allowed(rules, "/entiz/enti.php?bn=15&page=2")
+    assert not cr.robots_path_allowed(rules, "/tempfile/x")
+    # AI 봇 묶음은 우리에게 해당하지 않는다
+    assert cr.parse_robots(text, "ClaudeBot")[0] == (False, "/")
+    clien = cr.parse_robots("User-agent: *\nDisallow: /*?*\n")
+    assert cr.robots_path_allowed(clien, "/service/board/park")
+    assert not cr.robots_path_allowed(clien, "/service/board/park?po=1")
+    assert not cr.robots_path_allowed(cr.parse_robots("User-agent: *\nDisallow: /"), "/pt?page=2")
+    assert cr.robots_path_allowed(cr.parse_robots("User-agent: *\nDisallow: /*.php$"), "/a.php?x=1")

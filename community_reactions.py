@@ -5,16 +5,21 @@
 독자는 "이 일을 사람들은 어떻게 보나" 를 궁금해한다. 기사만으로는 그걸 알 수 없다.
 그래서 공개 게시판의 글 목록(제목·조회수·댓글 수)을 읽어 사안별로 세고, 성향을 잰다.
 
-## 무엇을 하고 무엇을 하지 않나 (2026-12-14 조사 근거)
+## 무엇을 하고 무엇을 하지 않나 (2026-12-14 조사, 2026-12-22 다시 조사)
 
-모은 곳과 뺀 곳은 사이트마다 robots.txt 와 이용약관을 읽고 정했다.
+모은 곳과 뺀 곳은 사이트마다 robots.txt 와 이용약관을 읽고 정했다. 2026-12-22 에 24곳을
+GitHub Actions(운영과 같은 해외 접속)에서 다시 점검했다(tools/probe_sources.py).
   - 루리웹 정치유머·보배드림 정치·뽐뿌 정치자유: robots 허용. 약관은 "복제·제3자 제공" 을
     막으므로 글 제목·본문은 화면에 싣지 않는다. 우리가 쓴 한두 줄 요약·숫자·원문 링크만 싣는다.
+  - 82쿡 자유게시판·인벤 오픈이슈갤러리 (2026-12-22 추가): robots 허용, AI 봇도 막지 않는다.
+    약관은 남의 게시물 복제·배포와 남의 개인정보 수집을 막는다 → 위와 같이 요약·숫자·링크만,
+    글쓴이 칸은 읽지 않는다. 둘 다 정치 전용이 아닌 자유게시판이라 1단계에서 정치 글만 남긴다.
+  - 일베저장소 정치게시판: robots 허용, AI 봇도 막지 않는다. 넣을지는 운영자가 정한다(기본 꺼짐).
   - 클리앙 모두의공원: robots 가 첫 쪽(물음표 없는 주소)만 허용하고 AI 봇을 막아 두었다.
     그래서 첫 쪽만 읽고 AI 에 넣지 않는다. 낱말 맞추기로 사안 글 수만 센다(성향·요약 없음).
-  - 뺀 곳: 에펨코리아(robots 가 막고 해외 접속을 430 으로 거절), 엠팍(robots 전체 차단),
-    디시·더쿠(AI 봇 차단·정치 게시판 없음), 네이버·다음 댓글(공식 API 없음, 수집 금지),
-    X(유료 API), 유튜브(무료 API 키가 있어야 함 — 사용자가 만들 일).
+  - 인스티즈 이슈 (2026-12-22 추가): 일반 수집은 허용하지만 AI 봇을 막아 두었다 → 클리앙처럼 글 수만.
+  - 뺀 곳은 아래 EXCLUDED 에 이유와 함께 적는다.
+  - 실행할 때마다 robots.txt 를 다시 읽어, 막힌 주소는 읽지 않는다(사이트가 바꾸면 저절로 멈춘다).
 
 ## 지키는 것
 
@@ -79,21 +84,37 @@ SOURCES = {
                 "url": "https://bbs.ruliweb.com/community/board/300148?page={page}"},
     "bobaedream": {"name": "보배드림", "board": "정치", "ai": True, "pages": 4, "encoding": "utf-8",
                    "url": "https://www.bobaedream.co.kr/list?code=politic&page={page}"},
+    # 30~50대 여성 이용자가 많은 살림 커뮤니티. 자유게시판에 정치 글이 많다 (한 쪽 25개, 시간당 30개 남짓)
+    "82cook": {"name": "82쿡", "board": "자유게시판", "ai": True, "pages": 4, "encoding": "utf-8",
+               "url": "https://www.82cook.com/entiz/enti.php?bn=15&page={page}"},
+    # 20~30대 남성 게이머가 많다. 정치 전용이 아닌 이슈·잡담 게시판 (한 쪽 50개)
+    "inven": {"name": "인벤", "board": "오픈이슈갤러리", "ai": True, "pages": 2, "encoding": "utf-8",
+              "url": "https://www.inven.co.kr/board/webzine/2097?p={page}"},
+    # robots·약관상 허용. 켤지는 운영자 판단 (2026-12-22 사용자에게 물음)
+    "ilbe": {"name": "일베저장소", "board": "정치", "ai": True, "pages": 3, "encoding": "utf-8", "enabled": False,
+             "url": "https://www.ilbe.com/list/politics?page={page}"},
     # 2026-12-14 확인: 정치자유게시판 첫 쪽이 2026년 2월 글뿐이다(새 글이 없다). 살아나면 enabled 를 켠다
     "ppomppu": {"name": "뽐뿌", "board": "정치자유", "ai": True, "pages": 4, "encoding": "euc-kr", "enabled": False,
                 "url": "https://www.ppomppu.co.kr/zboard/zboard.php?id=issue&page={page}"},
     # robots: Disallow: /*?* → 물음표 없는 첫 쪽만
     "clien": {"name": "클리앙", "board": "모두의공원", "ai": False, "pages": 1, "encoding": "utf-8",
               "url": "https://www.clien.net/service/board/park"},
+    # 20대 여성 이용자가 많다. robots 가 AI 봇을 막아 두어 클리앙처럼 낱말로 글 수만 센다
+    "instiz": {"name": "인스티즈", "board": "이슈", "ai": False, "pages": 2, "encoding": "utf-8",
+               "url": "https://www.instiz.net/pt?page={page}"},
 }
 SOURCE_ORDER = [k for k, v in SOURCES.items() if v.get("enabled", True)]
 
+# 2026-12-22 점검 결과 (해외 접속인 GitHub Actions 에서). 사이트 화면의 "빠진 곳" 과 같게 둔다
 EXCLUDED = [
-    {"name": "뽐뿌 정치자유", "why": "2026년 2월 이후 새 글이 없음"},
     {"name": "에펨코리아", "why": "robots.txt 가 수집을 막고 해외 접속을 거절"},
     {"name": "엠엘비파크", "why": "robots.txt 가 모든 수집을 막음"},
-    {"name": "디시인사이드", "why": "AI 처리를 막고, 맞는 정치 게시판을 찾지 못함"},
-    {"name": "더쿠", "why": "AI 처리를 막고, 정치 게시판이 따로 없음"},
+    {"name": "오늘의유머", "why": "해외 접속을 막아 robots.txt 도 읽을 수 없음"},
+    {"name": "딴지일보·가생이·네이트판", "why": "robots.txt 가 수집을 막음"},
+    {"name": "다모앙·아카라이브·더쿠", "why": "자동 접속에 사람 확인 화면이 뜸"},
+    {"name": "디시인사이드", "why": "AI 처리를 막고, 정당 지지자 갤러리 말고 두루 쓰는 정치 게시판이 없음"},
+    {"name": "SLR클럽", "why": "해외에서 접속이 되지 않음"},
+    {"name": "뽐뿌", "why": "정치 게시판에 2026년 2월 이후 새 글이 없음"},
     {"name": "네이버·다음 댓글", "why": "공식 API 가 없고 대량 수집을 금지"},
     {"name": "X(트위터)", "why": "글 읽기가 유료 API"},
     {"name": "유튜브 댓글", "why": "API 키가 필요해 아직 준비 중"},
@@ -237,16 +258,215 @@ def parse_clien(html: str, now: datetime) -> list[dict]:
     return out
 
 
+def parse_82cook(html: str, now: datetime) -> list[dict]:
+    """공지(noticeList)는 건너뛴다. user_function 칸은 글쓴이 이름이라 읽지 않는다."""
+    out = []
+    for tr in _soup(html).select("tr"):
+        if "noticeList" in (tr.get("class") or []):
+            continue
+        num = tr.select_one("td.numbers a")
+        a = tr.select_one("td.title a")
+        if not num or not a:
+            continue
+        m = re.search(r"[?&]num=(\d+)", a.get("href") or "")
+        if not m:
+            continue
+        pid = m.group(1)
+        title = _clean_title(a.get_text(" "))
+        em = tr.select_one("td.title em")
+        date = tr.select_one("td.regdate")
+        nums = tr.select("td.numbers")
+        out.append({
+            "post_id": pid,
+            "url": f"https://www.82cook.com/entiz/read.php?bn=15&num={pid}",
+            "title": title,
+            "posted_at": parse_time((date.get("title") or date.get_text()) if date else "", now),
+            "views": _int(nums[-1].get_text()) if len(nums) >= 2 else 0,
+            "comments": _int(em.get_text()) if em else 0,
+            "likes": 0,
+        })
+    return out
+
+
+def parse_inven(html: str, now: datetime) -> list[dict]:
+    """공지(notice)는 건너뛰고, 제목 앞 [분류] 는 뗀다. user 칸(닉네임)은 읽지 않는다."""
+    out = []
+    for tr in _soup(html).select("tr"):
+        if "notice" in (tr.get("class") or []):
+            continue
+        a = tr.select_one("td.tit a.subject-link")
+        if not a:
+            continue
+        m = re.search(r"/board/webzine/2097/(\d+)", a.get("href") or "")
+        if not m:
+            continue
+        pid = m.group(1)
+        cat = a.select_one("span.category")
+        if cat:
+            cat.extract()
+        cmt = tr.select_one("span.con-comment")
+        out.append({
+            "post_id": pid,
+            "url": f"https://www.inven.co.kr/board/webzine/2097/{pid}",
+            "title": _clean_title(a.get_text(" ")),
+            "posted_at": parse_time(tr.select_one("td.date").get_text() if tr.select_one("td.date") else "", now),
+            "views": _int(tr.select_one("td.view").get_text() if tr.select_one("td.view") else 0),
+            "comments": _int(cmt.get_text()) if cmt else 0,
+            "likes": _int(tr.select_one("td.reco").get_text() if tr.select_one("td.reco") else 0),
+        })
+    return out
+
+
+def parse_ilbe(html: str, now: datetime) -> list[dict]:
+    """공지(notice-line)·광고(ilbe-spl)는 건너뛴다. 닉네임 칸은 읽지 않는다."""
+    out = []
+    for li in _soup(html).select("li"):
+        cls = li.get("class") or []
+        if "notice-line" in cls or "ilbe-spl" in cls or "title-line" in cls:
+            continue
+        a = li.select_one("span.title a.subject")
+        if not a:
+            continue
+        m = re.match(r"/view/(\d+)(?:[?#]|$)", a.get("href") or "")
+        if not m:
+            continue
+        pid = m.group(1)
+        cmt = li.select_one("span.comment a")
+        out.append({
+            "post_id": pid,
+            "url": f"https://www.ilbe.com/view/{pid}",
+            "title": _clean_title(a.get_text(" ")),
+            "posted_at": parse_time(li.select_one("span.date").get_text() if li.select_one("span.date") else "", now),
+            "views": _int(li.select_one("span.view").get_text() if li.select_one("span.view") else 0),
+            "comments": _int(cmt.get_text()) if cmt else 0,
+            "likes": _int(li.select_one("span.recomm").get_text() if li.select_one("span.recomm") else 0),
+        })
+    return out
+
+
+def parse_instiz(html: str, now: datetime) -> list[dict]:
+    """본 목록(tr id=list…)만. 위쪽 '초록글' 넘김 상자(green=1)는 다른 날 글이라 뺀다."""
+    out = []
+    for tr in _soup(html).select('tr[id^="list"]'):
+        a = tr.select_one("td.listsubject a")
+        if not a:
+            continue
+        m = re.search(r"/pt/(\d+)", a.get("href") or "")
+        if not m or "green=1" in (a.get("href") or ""):
+            continue
+        pid = m.group(1)
+        sbj = a.select_one("div.sbj")
+        if not sbj:
+            continue
+        cmt = sbj.select_one("span.cmt2, span.cmt3")
+        if cmt:
+            cmt.extract()
+        meta = a.select_one("div.listno")
+        meta_text = meta.get_text(" ") if meta else ""
+        when = re.match(r"\s*([\d:./-]+)", meta_text)
+        views = re.search(r"조회\s*([\d,]+)", meta_text)
+        likes = re.search(r"좋아요\s*([\d,]+)", meta_text)
+        out.append({
+            "post_id": pid,
+            "url": f"https://www.instiz.net/pt/{pid}",
+            "title": _clean_title(sbj.get_text(" ")),
+            "posted_at": parse_time(when.group(1) if when else "", now),
+            "views": _int(views.group(1)) if views else 0,
+            "comments": _int(cmt.get_text()) if cmt else 0,
+            "likes": _int(likes.group(1)) if likes else 0,
+        })
+    return out
+
+
 PARSERS = {"ruliweb": parse_ruliweb, "bobaedream": parse_bobaedream,
-           "ppomppu": parse_ppomppu, "clien": parse_clien}
+           "ppomppu": parse_ppomppu, "clien": parse_clien,
+           "82cook": parse_82cook, "inven": parse_inven, "ilbe": parse_ilbe, "instiz": parse_instiz}
 
 
 # ── 가져오기 ─────────────────────────────────────────────────────────────────
+
+_ROBOTS: dict[str, object] = {}
+ROBOTS_AGENT = "minnat-reactions"
+
+
+def parse_robots(text: str, agent: str = ROBOTS_AGENT) -> list[tuple[bool, str]]:
+    """우리에게 해당하는 규칙 묶음의 (허용?, 경로 패턴) 목록. 이름이 맞는 묶음이 있으면 그것, 없으면 * 묶음.
+    파이썬 버전마다 urllib.robotparser 의 * · $ 처리가 달라 직접 읽는다."""
+    groups: list[tuple[list[str], list[tuple[bool, str]]]] = []
+    agents: list[str] = []
+    rules: list[tuple[bool, str]] = []
+    last_was_agent = False
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if ":" not in line:
+            continue
+        key, val = (x.strip() for x in line.split(":", 1))
+        key = key.lower()
+        if key == "user-agent":
+            if not last_was_agent and (agents or rules):
+                groups.append((agents, rules))
+                agents, rules = [], []
+            agents.append(val.lower())
+            last_was_agent = True
+        elif key in ("allow", "disallow"):
+            last_was_agent = False
+            if val:
+                rules.append((key == "allow", val))
+        else:
+            last_was_agent = False
+    if agents or rules:
+        groups.append((agents, rules))
+    named = [r for a, r in groups if any(x != "*" and x in agent.lower() for x in a)]
+    if named:
+        return [x for r in named for x in r]
+    return [x for a, r in groups if "*" in a for x in r]
+
+
+def robots_path_allowed(rules: list[tuple[bool, str]], path: str) -> bool:
+    """가장 긴 패턴이 이긴다. 길이가 같으면 허용이 이긴다 (구글 방식)."""
+    best: tuple[int, bool] | None = None
+    for allow, pat in rules:
+        rx = "^" + re.escape(pat).replace(r"\*", ".*")
+        if rx.endswith(r"\$"):
+            rx = rx[:-2] + "$"
+        if re.match(rx, path):
+            cand = (len(pat), allow)
+            if best is None or cand[0] > best[0] or (cand[0] == best[0] and allow):
+                best = cand
+    return True if best is None else best[1]
+
+
+def robots_allows(url: str) -> bool:
+    """robots.txt 가 우리에게 이 주소를 허용하나. 실행마다 사이트당 한 번 읽는다.
+    robots 가 없으면(404) 허용, 읽지 못하면(403·5xx·시간 초과) 이번 실행은 읽지 않는다."""
+    from urllib.parse import urlsplit
+    import httpx
+    parts = urlsplit(url)
+    base = f"{parts.scheme}://{parts.netloc}"
+    if base not in _ROBOTS:
+        try:
+            r = httpx.get(base + "/robots.txt", headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
+            if r.status_code == 200:
+                _ROBOTS[base] = parse_robots(r.text)
+            elif r.status_code in (404, 410):
+                _ROBOTS[base] = []
+            else:
+                _ROBOTS[base] = None
+        except httpx.HTTPError:
+            _ROBOTS[base] = None
+    rules = _ROBOTS[base]
+    if rules is None:
+        return False
+    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    return robots_path_allowed(rules, path)
+
 
 def fetch_page(source: str, page: int, tries: int = 2) -> str:
     import httpx
     cfg = SOURCES[source]
     url = cfg["url"].format(page=page)
+    if not robots_allows(url):
+        raise PermissionError(f"robots.txt 가 막음: {url}")
     for attempt in range(tries):
         try:
             r = httpx.get(url, headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"},
@@ -787,14 +1007,16 @@ def run(apply: bool) -> int:
 
 
 def probe() -> int:
+    """꺼 둔 곳도 첫 쪽을 읽어 본다(켜기 전에 파서가 맞는지 보려고). robots 가 막으면 읽지 않는다."""
     now = datetime.now(KST)
-    for source in SOURCE_ORDER:
+    for source in SOURCES:
+        off = "" if source in SOURCE_ORDER else " (꺼짐)"
         try:
             rows = PARSERS[source](fetch_page(source, 1), now)
         except Exception as e:
-            print(f"{source}: 실패 {e}")
+            print(f"{source}{off}: 실패 {e}")
             continue
-        print(f"{source}: {len(rows)}행")
+        print(f"{source}{off}: {len(rows)}행")
         for r in rows[:3]:
             print(f"   {r['post_id']} {r['posted_at']} 조회 {r['views']} 댓글 {r['comments']} 추천 {r['likes']} | {r['title'][:50]}")
         time.sleep(DELAY_SEC)
