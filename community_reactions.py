@@ -7,7 +7,7 @@
 
 ## 무엇을 하고 무엇을 하지 않나 (2026-12-14 조사, 2026-12-22 다시 조사)
 
-모은 곳과 뺀 곳은 사이트마다 robots.txt 와 이용약관을 읽고 정했다. 2026-12-22 에 24곳을
+모은 곳과 뺀 곳은 사이트마다 robots.txt 와 이용약관을 읽고 정했다. 2026-12-22 에 24곳, 같은 날 와플보드(waffleboard.io/ranking) 방문자 순위 53곳 가운데 나머지를
 GitHub Actions(운영과 같은 해외 접속)에서 다시 점검했다(tools/probe_sources.py).
   - 루리웹 정치유머·보배드림 정치·뽐뿌 정치자유: robots 허용. 약관은 "복제·제3자 제공" 을
     막으므로 글 제목·본문은 화면에 싣지 않는다. 우리가 쓴 한두 줄 요약·숫자·원문 링크만 싣는다.
@@ -15,9 +15,10 @@ GitHub Actions(운영과 같은 해외 접속)에서 다시 점검했다(tools/p
     약관은 남의 게시물 복제·배포와 남의 개인정보 수집을 막는다 → 위와 같이 요약·숫자·링크만,
     글쓴이 칸은 읽지 않는다. 둘 다 정치 전용이 아닌 자유게시판이라 1단계에서 정치 글만 남긴다.
   - 일베저장소 정치게시판: robots 허용, AI 봇도 막지 않는다. 넣을지는 운영자가 정한다(기본 꺼짐).
-  - 클리앙 모두의공원: robots 가 첫 쪽(물음표 없는 주소)만 허용하고 AI 봇을 막아 두었다.
-    그래서 첫 쪽만 읽고 AI 에 넣지 않는다. 낱말 맞추기로 사안 글 수만 센다(성향·요약 없음).
-  - 인스티즈 이슈 (2026-12-22 추가): 일반 수집은 허용하지만 AI 봇을 막아 두었다 → 클리앙처럼 글 수만.
+  - 팍스넷 시사게시판 (2026-12-22 추가): robots 허용, AI 봇도 막지 않는다. 주식 투자자 커뮤니티.
+    하루 글이 30~40개라 적지만, 다른 곳과 이용자층이 달라 넣는다. 약관 페이지는 찾지 못해 위와 같이 요약·숫자·링크만.
+  - 클리앙 모두의공원: robots 가 AI 봇을 막아 두어 그동안 낱말로 글 수만 셌다. 2026-12-22 운영자가
+    "성향 없는 글 수는 의미가 없다" 고 해 끈다(낱말 맞추기 코드는 남긴다). AI 봇을 막은 곳은 같은 이유로 넣지 않는다.
   - 뺀 곳은 아래 EXCLUDED 에 이유와 함께 적는다.
   - 실행할 때마다 robots.txt 를 다시 읽어, 막힌 주소는 읽지 않는다(사이트가 바꾸면 저절로 멈춘다).
 
@@ -96,24 +97,22 @@ SOURCES = {
     # 2026-12-14 확인: 정치자유게시판 첫 쪽이 2026년 2월 글뿐이다(새 글이 없다). 살아나면 enabled 를 켠다
     "ppomppu": {"name": "뽐뿌", "board": "정치자유", "ai": True, "pages": 4, "encoding": "euc-kr", "enabled": False,
                 "url": "https://www.ppomppu.co.kr/zboard/zboard.php?id=issue&page={page}"},
-    # robots: Disallow: /*?* → 물음표 없는 첫 쪽만
-    "clien": {"name": "클리앙", "board": "모두의공원", "ai": False, "pages": 1, "encoding": "utf-8",
+    # 주식 투자자 커뮤니티의 시사게시판. 하루 30~40개
+    "paxnet": {"name": "팍스넷", "board": "시사게시판", "ai": True, "pages": 2, "encoding": "utf-8",
+               "url": "https://www.paxnet.co.kr/tbbs/list?id=N00802&page={page}"},
+    # robots: Disallow: /*?* → 물음표 없는 첫 쪽만. AI 봇을 막아 글 수만 셀 수 있어 2026-12-22 껐다
+    "clien": {"name": "클리앙", "board": "모두의공원", "ai": False, "pages": 1, "encoding": "utf-8", "enabled": False,
               "url": "https://www.clien.net/service/board/park"},
-    # 20대 여성 이용자가 많다. robots 가 AI 봇을 막아 두어 클리앙처럼 낱말로 글 수만 센다
-    "instiz": {"name": "인스티즈", "board": "이슈", "ai": False, "pages": 2, "encoding": "utf-8",
-               "url": "https://www.instiz.net/pt?page={page}"},
 }
 SOURCE_ORDER = [k for k, v in SOURCES.items() if v.get("enabled", True)]
 
 # 2026-12-22 점검 결과 (해외 접속인 GitHub Actions 에서). 사이트 화면의 "빠진 곳" 과 같게 둔다
 EXCLUDED = [
-    {"name": "에펨코리아", "why": "robots.txt 가 수집을 막고 해외 접속을 거절"},
-    {"name": "엠엘비파크", "why": "robots.txt 가 모든 수집을 막음"},
-    {"name": "오늘의유머", "why": "해외 접속을 막아 robots.txt 도 읽을 수 없음"},
-    {"name": "딴지일보·가생이·네이트판", "why": "robots.txt 가 수집을 막음"},
-    {"name": "다모앙·아카라이브·더쿠", "why": "자동 접속에 사람 확인 화면이 뜸"},
-    {"name": "디시인사이드", "why": "AI 처리를 막고, 정당 지지자 갤러리 말고 두루 쓰는 정치 게시판이 없음"},
-    {"name": "SLR클럽", "why": "해외에서 접속이 되지 않음"},
+    {"name": "클리앙·인스티즈·디시인사이드·개드립·이토랜드·디미토리", "why": "AI 처리를 막아 두어 성향을 잴 수 없음"},
+    {"name": "에펨코리아·엠엘비파크·딴지일보·가생이·네이트판·사커라인", "why": "robots.txt 가 수집을 막음"},
+    {"name": "블라인드·오르비·에브리타임·코인판", "why": "robots.txt 를 열 수 없거나 로그인해야 볼 수 있음"},
+    {"name": "오늘의유머·SLR클럽", "why": "해외에서 접속이 되지 않음"},
+    {"name": "다모앙·아카라이브·더쿠·PGR21·퀘이사존", "why": "자동 접속에 사람 확인 화면이 뜸"},
     {"name": "뽐뿌", "why": "정치 게시판에 2026년 2월 이후 새 글이 없음"},
     {"name": "네이버·다음 댓글", "why": "공식 API 가 없고 대량 수집을 금지"},
     {"name": "X(트위터)", "why": "글 읽기가 유료 API"},
@@ -344,43 +343,42 @@ def parse_ilbe(html: str, now: datetime) -> list[dict]:
     return out
 
 
-def parse_instiz(html: str, now: datetime) -> list[dict]:
-    """본 목록(tr id=list…)만. 위쪽 '초록글' 넘김 상자(green=1)는 다른 날 글이라 뺀다."""
+def parse_paxnet(html: str, now: datetime) -> list[dict]:
+    """공지(li.ntc)는 건너뛴다. write 칸(닉네임)은 읽지 않는다. 시각은 data-date-format 의 전체 날짜."""
     out = []
-    for tr in _soup(html).select('tr[id^="list"]'):
-        a = tr.select_one("td.listsubject a")
-        if not a:
+    for li in _soup(html).select("ul#comm-list > li"):
+        if "ntc" in (li.get("class") or []) or "board-col" in (li.get("class") or []):
             continue
-        m = re.search(r"/pt/(\d+)", a.get("href") or "")
-        if not m or "green=1" in (a.get("href") or ""):
+        typ = li.select_one("div.type[data-seq]")
+        a = li.select_one("p.tit a")
+        if not typ or not a:
             continue
-        pid = m.group(1)
-        sbj = a.select_one("div.sbj")
-        if not sbj:
+        seq = typ.get("data-seq") or ""
+        if not seq.isdigit():
             continue
-        cmt = sbj.select_one("span.cmt2, span.cmt3")
-        if cmt:
-            cmt.extract()
-        meta = a.select_one("div.listno")
-        meta_text = meta.get_text(" ") if meta else ""
-        when = re.match(r"\s*([\d:./-]+)", meta_text)
-        views = re.search(r"조회\s*([\d,]+)", meta_text)
-        likes = re.search(r"좋아요\s*([\d,]+)", meta_text)
+        when = None
+        d = li.select_one("div.date [data-date-format]")
+        if d:
+            try:
+                when = datetime.strptime(d.get("data-date-format").replace(" KST ", " "), "%a %b %d %H:%M:%S %Y").replace(tzinfo=KST)
+            except ValueError:
+                when = None
+        cnt = li.select_one("b.comment-num")
         out.append({
-            "post_id": pid,
-            "url": f"https://www.instiz.net/pt/{pid}",
-            "title": _clean_title(sbj.get_text(" ")),
-            "posted_at": parse_time(when.group(1) if when else "", now),
-            "views": _int(views.group(1)) if views else 0,
-            "comments": _int(cmt.get_text()) if cmt else 0,
-            "likes": _int(likes.group(1)) if likes else 0,
+            "post_id": seq,
+            "url": f"https://www.paxnet.co.kr/tbbs/view?id=N00802&seq={seq}",
+            "title": _clean_title(a.get_text(" ")),
+            "posted_at": when,
+            "views": _int(li.select_one("div.viewer").get_text(" ") if li.select_one("div.viewer") else 0),
+            "comments": _int(cnt.get_text()) if cnt else 0,
+            "likes": _int(li.select_one("div.like").get_text(" ") if li.select_one("div.like") else 0),
         })
     return out
 
 
 PARSERS = {"ruliweb": parse_ruliweb, "bobaedream": parse_bobaedream,
            "ppomppu": parse_ppomppu, "clien": parse_clien,
-           "82cook": parse_82cook, "inven": parse_inven, "ilbe": parse_ilbe, "instiz": parse_instiz}
+           "82cook": parse_82cook, "inven": parse_inven, "ilbe": parse_ilbe, "paxnet": parse_paxnet}
 
 
 # ── 가져오기 ─────────────────────────────────────────────────────────────────
@@ -931,7 +929,8 @@ def judge_and_store(client, rows: list[dict], storylines: list[dict], apply: boo
 
 
 def aggregate(client, storylines_by_slug: dict[str, dict], apply: bool) -> None:
-    posts = recent_posts(client)
+    # 꺼 둔 곳(예: 클리앙)은 집계에서 빼, 그쪽 사안 행은 아래에서 지워진다 (모은 글은 30일 뒤 cleanup 이 지운다)
+    posts = [p for p in recent_posts(client) if p.get("source") in SOURCE_ORDER]
     reactions = build_reactions(posts)
     old = {(r["storyline_slug"], r["source"]): r for r in
            client.table("community_reactions").select("storyline_slug, source, fingerprint, summary").execute().data}

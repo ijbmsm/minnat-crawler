@@ -184,20 +184,24 @@ def test_parse_ilbe_skips_notice_ad_and_preview():
     assert "미리보기" not in str(rows) and "테스트닉" not in str(rows)
 
 
-def test_parse_instiz_main_list_only():
-    rows = cr.parse_instiz(_fx("instiz"), NOW)
-    assert [r["post_id"] for r in rows] == ["7938766", "7938765"]
+def test_parse_paxnet_skips_notice_and_author():
+    rows = cr.parse_paxnet(_fx("paxnet"), NOW)
+    assert [r["post_id"] for r in rows] == ["150357590633023", "150357590631563"]
     a = rows[0]
-    assert a["title"] == '법학교수회 "탄핵소추 헌법위반"'
-    assert a["comments"] == 12 and a["views"] == 1400 and a["likes"] == 3
-    assert a["url"] == "https://www.instiz.net/pt/7938766"
-    assert rows[1]["posted_at"].day == 13
+    assert a["title"] == "청문회 끝나고 임명 강행"
+    assert a["url"] == "https://www.paxnet.co.kr/tbbs/view?id=N00802&seq=150357590633023"
+    assert a["views"] == 1210 and a["likes"] == 4 and a["comments"] == 3
+    assert a["posted_at"] == datetime(2026, 12, 14, 11, 34, 18, tzinfo=cr.KST)
+    # 날짜를 못 읽으면 None (글은 남긴다)
+    assert rows[1]["posted_at"] is None
+    assert "테스트닉" not in str(rows) and "someone" not in str(rows)
 
 
 def test_new_sources_switches():
-    # AI 봇을 막은 곳은 글 수만 센다
-    assert cr.SOURCES["instiz"]["ai"] is False and cr.SOURCES["clien"]["ai"] is False
-    assert {"82cook", "inven", "instiz"} <= set(cr.SOURCE_ORDER)
+    assert {"82cook", "inven", "paxnet"} <= set(cr.SOURCE_ORDER)
+    # 성향을 잴 수 없는 곳(AI 처리를 막은 곳)은 켜 두지 않는다
+    assert all(cr.SOURCES[s]["ai"] for s in cr.SOURCE_ORDER)
+    assert "clien" not in cr.SOURCE_ORDER and any("클리앙" in e["name"] for e in cr.EXCLUDED)
     # 일베는 운영자가 켤 때까지 꺼 둔다
     assert "ilbe" not in cr.SOURCE_ORDER
     assert set(cr.SOURCES) == set(cr.PARSERS)
