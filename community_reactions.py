@@ -616,8 +616,19 @@ def screen_batch(titles: list[str], storylines: list[dict]) -> dict[int, tuple[i
 
 
 def pick_for_stance(screened: list[tuple[dict, int, bool]], budget: int, per_source: int, rng) -> list[dict]:
-    """2단계에 보낼 글: 사안 후보 전부(먼저) + 소스마다 사안 밖 정치 글 몇 개(무작위). 상한 안에서."""
-    matched = [r for r, s, _ in screened if s >= 0]
+    """2단계에 보낼 글: 사안 후보 전부(먼저) + 소스마다 사안 밖 정치 글 몇 개(무작위). 상한 안에서.
+    사안 후보는 소스를 번갈아 고른다 — 글이 많은 루리웹이 상한을 다 채워 다른 곳이 판정을 못 받던 문제
+    (2026-12-22 첫 실행: 82쿡·인벤·팍스넷 사안 글이 하나도 판정되지 않았다)."""
+    by_source: dict[str, list[dict]] = defaultdict(list)
+    for r, s, _ in screened:
+        if s >= 0:
+            by_source[r["source"]].append(r)
+    matched = []
+    queues = [by_source[k] for k in sorted(by_source)]
+    while any(queues):
+        for q in queues:
+            if q:
+                matched.append(q.pop(0))
     pool: dict[str, list[dict]] = defaultdict(list)
     for r, s, pol in screened:
         if s < 0 and pol:
