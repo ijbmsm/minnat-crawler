@@ -279,6 +279,34 @@ def take_rewrite_slot() -> bool:
         return False
 
 
+# ── 계정 잔액 부족 ───────────────────────────────────────────────────────────
+#
+# 2026-12-25 09:17 KST 실행: Anthropic 계정 잔액이 0이 되자 같은 400("credit balance is too low")
+# 이 262번 났다. 호출부마다 실패를 삼키고 다음 항목으로 가니 Actions 는 success 로 끝나고,
+# 로그를 열어야만 알 수 있었다. 잔액은 실행 중에 돌아오지 않으므로, 처음 한 번 만나면
+# 그 실행의 남은 AI 호출을 네트워크에 가기 전에 BudgetExceeded 로 막고 경고를 한 줄 남긴다.
+
+_account_empty = False
+
+
+def is_credit_empty(err: BaseException) -> bool:
+    return "credit balance is too low" in str(err).lower()
+
+
+def mark_account_empty(err: BaseException) -> None:
+    global _account_empty
+    if _account_empty:
+        return
+    _account_empty = True
+    # GitHub Actions 실행 요약에 노란 경고로 뜬다 (로컬에선 그냥 한 줄)
+    print("::warning title=Anthropic 잔액 부족::계정 잔액이 바닥나 이번 실행의 남은 AI 호출을 건너뛴다 — 충전 필요")
+
+
+def guard_account() -> None:
+    if _account_empty:
+        raise BudgetExceeded("Anthropic 계정 잔액 부족 — 이번 실행의 남은 AI 호출을 건너뜀")
+
+
 # ── SDK 에 문 달기 ───────────────────────────────────────────────────────────
 
 _installed = False
@@ -299,19 +327,33 @@ def install() -> None:
     orig_final = MessageStream.get_final_message
 
     def create(self, *args, **kwargs):
+        guard_account()
         feature = feature_of_stack()
         check(feature)
-        resp = orig_create(self, *args, **kwargs)
+        try:
+            resp = orig_create(self, *args, **kwargs)
+        except Exception as e:  # noqa: BLE001
+            if is_credit_empty(e):
+                mark_account_empty(e)
+                raise BudgetExceeded(f"{feature}: Anthropic 계정 잔액 부족") from e
+            raise
         if not kwargs.get("stream"):
             after(feature, resp, kwargs.get("model"))
         return resp
 
     def stream(self, *args, **kwargs):
+        guard_account()
         check(feature_of_stack())
         return orig_stream(self, *args, **kwargs)
 
     def get_final_message(self, *args, **kwargs):
-        msg = orig_final(self, *args, **kwargs)
+        try:
+            msg = orig_final(self, *args, **kwargs)
+        except Exception as e:  # noqa: BLE001
+            if is_credit_empty(e):
+                mark_account_empty(e)
+                raise BudgetExceeded("Anthropic 계정 잔액 부족") from e
+            raise
         if not getattr(self, "_minnat_recorded", False):
             self._minnat_recorded = True
             after(feature_of_stack(), msg)
