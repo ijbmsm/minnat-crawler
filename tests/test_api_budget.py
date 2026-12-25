@@ -147,3 +147,58 @@ def test_반응_몫은_환경변수로_끈다(monkeypatch):
     assert b.default_reserves() == {}
     monkeypatch.setenv("MINNAT_AI_REACTIONS_DAY_USD", "0.5")
     assert b.default_reserves() == {"community_reactions": 0.5}
+
+
+def _sdk_httpx():
+    """SDK 2.x 는 httpx2 를, 1.x 는 httpx 를 쓴다 — 설치된 SDK 가 받는 쪽으로."""
+    try:
+        import httpx2
+        return httpx2
+    except ImportError:
+        return pytest.importorskip("httpx")
+
+
+def test_잔액_부족을_한_번_만나면_그_실행의_남은_호출은_네트워크에_가지_않는다(monkeypatch, capsys):
+    """2026-12-25: 잔액 0 에서 같은 400 이 262번. 첫 번째 뒤로는 요청을 보내지 않아야 한다."""
+    anthropic = pytest.importorskip("anthropic")
+    httpx = _sdk_httpx()
+    import model_caps  # noqa: F401 — 설치
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.setattr(b, "LEDGER", b.Ledger())
+    monkeypatch.setattr(b, "_account_empty", False)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(400, json={"type": "error", "error": {
+            "type": "invalid_request_error",
+            "message": "Your credit balance is too low to access the Anthropic API."}})
+
+    c = anthropic.Anthropic(api_key="test-key-not-used", max_retries=0,
+                            http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    args = dict(model="claude-haiku-5-5", max_tokens=10, messages=[{"role": "user", "content": "x"}])
+    with pytest.raises(b.BudgetExceeded):
+        c.messages.create(**args)
+    with pytest.raises(b.BudgetExceeded):
+        c.messages.create(**args)
+    with pytest.raises(b.BudgetExceeded):
+        with c.messages.stream(**args):
+            pass
+    assert len(calls) == 1
+    assert capsys.readouterr().out.count("::warning") == 1
+
+
+def test_다른_400_은_그대로_올라간다(monkeypatch):
+    anthropic = pytest.importorskip("anthropic")
+    httpx = _sdk_httpx()
+    import model_caps  # noqa: F401
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.setattr(b, "LEDGER", b.Ledger())
+    monkeypatch.setattr(b, "_account_empty", False)
+    handler = lambda req: httpx.Response(400, json={"type": "error", "error": {  # noqa: E731
+        "type": "invalid_request_error", "message": "max_tokens: too large"}})
+    c = anthropic.Anthropic(api_key="test-key-not-used", max_retries=0,
+                            http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(anthropic.BadRequestError):
+        c.messages.create(model="claude-haiku-5-5", max_tokens=10, messages=[{"role": "user", "content": "x"}])
+    assert b._account_empty is False
