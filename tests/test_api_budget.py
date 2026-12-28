@@ -202,3 +202,13 @@ def test_다른_400_은_그대로_올라간다(monkeypatch):
     with pytest.raises(anthropic.BadRequestError):
         c.messages.create(model="claude-haiku-5-5", max_tokens=10, messages=[{"role": "user", "content": "x"}])
     assert b._account_empty is False
+
+
+def test_캐시_읽기_단가():
+    # Sonnet 5.5 캐시 읽기는 입력값의 0.05배, Haiku 5.5 는 0.1배
+    def m(model, cr=0, cw=0):
+        return N(model=model, usage=N(input_tokens=0, output_tokens=0, cache_read_input_tokens=cr,
+                                      cache_creation_input_tokens=cw, server_tool_use=None))
+    assert b.cost_of(m("claude-sonnet-5-5", cr=1_000_000)) == pytest.approx(0.10)
+    assert b.cost_of(m("claude-haiku-5-5", cr=1_000_000)) == pytest.approx(0.01)
+    assert b.cost_of(m("claude-sonnet-5-5", cw=1_000_000)) == pytest.approx(2.50)

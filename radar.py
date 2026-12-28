@@ -790,7 +790,7 @@ def cost_usd() -> float:
 
 
 def _ask(model: str, system: str, prompt: str, schema: dict, max_tokens: int, think: bool = False) -> dict | None:
-    from model_caps import FAST_MODEL, QUALITY_FALLBACK_MODEL, is_refusal, json_output, no_thinking_kwargs, text_of
+    from model_caps import FAST_MODEL, QUALITY_FALLBACK_MODEL, cached_system, is_refusal, json_output, no_thinking_kwargs, text_of
     from storyline_flow import _get_client
     models = [model] + ([QUALITY_FALLBACK_MODEL] if model != FAST_MODEL else [])
     for m in models:
@@ -799,7 +799,7 @@ def _ask(model: str, system: str, prompt: str, schema: dict, max_tokens: int, th
             fmt = json_output(schema)
             if think:
                 fmt = {**fmt, "effort": "low"}
-            with _get_client().messages.stream(model=m, max_tokens=max_tokens, system=system,
+            with _get_client().messages.stream(model=m, max_tokens=max_tokens, system=cached_system(system),
                                                messages=[{"role": "user", "content": prompt}],
                                                output_config=fmt, **kwargs) as stream:
                 resp = stream.get_final_message()

@@ -59,6 +59,14 @@ PRICES: dict[str, tuple[float, float]] = {
 }
 WEB_SEARCH_USD = 0.01   # 웹 검색 1회
 
+# 캐시 읽기 = 입력 단가 × 이 배수. 기본 0.1배, Sonnet 5.5 는 0.05배($0.10/MTok, 2026-12-22 가격 문서).
+# 예전엔 모두 0.1배로 세서 Sonnet 캐시 읽기를 두 배로 잡았다.
+CACHE_READ_MULT: dict[str, float] = {"claude-sonnet-5-5": 0.05}
+
+
+def cache_read_mult(model: str) -> float:
+    return CACHE_READ_MULT.get(model, 0.1)
+
 
 def default_reserves() -> dict[str, float]:
     """기능별로 따로 떼어 둔 하루 몫 (달러). 위 설명의 RESERVES."""
@@ -96,7 +104,7 @@ def cost_of(message, model: str | None = None) -> float:
     cw = getattr(u, "cache_creation_input_tokens", 0) or 0
     stu = getattr(u, "server_tool_use", None)
     searches = (getattr(stu, "web_search_requests", 0) or 0) if stu is not None else 0
-    return (inp * pin + cr * pin * 0.1 + cw * pin * 1.25 + out * pout) / 1_000_000 + searches * WEB_SEARCH_USD
+    return (inp * pin + cr * pin * cache_read_mult(model) + cw * pin * 1.25 + out * pout) / 1_000_000 + searches * WEB_SEARCH_USD
 
 
 # ── 기능 찾기 ───────────────────────────────────────────────────────────────
