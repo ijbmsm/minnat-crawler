@@ -485,12 +485,12 @@ def _get_client():
 def _request(model: str, prompt: str, max_tokens: int, system: str = SYSTEM, schema: dict | None = None):
     """스트리밍으로 받는다. 한도가 크면 SDK 가 비스트리밍 호출을 거절한다
     (2026-12-14 DMZ 사안: 24000 재시도가 "Streaming is required" 로 실패)."""
-    from model_caps import json_output, no_thinking_kwargs, write_effort
+    from model_caps import cached_system, json_output, no_thinking_kwargs, write_effort
     extra = no_thinking_kwargs(model) if model.startswith("claude-haiku") else {}
     with _get_client().messages.stream(
         model=model,
         max_tokens=max_tokens,
-        system=system,
+        system=cached_system(system),
         messages=[{"role": "user", "content": prompt}],
         output_config={**json_output(schema or OUTPUT_SCHEMA), **write_effort(model)},
         **extra,

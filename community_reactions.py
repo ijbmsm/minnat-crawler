@@ -597,13 +597,13 @@ def clean_screen(raw: dict, n_titles: int, n_story: int) -> dict[int, tuple[int,
 
 
 def screen_batch(titles: list[str], storylines: list[dict]) -> dict[int, tuple[int, bool]]:
-    from model_caps import FAST_MODEL, json_output, no_thinking_kwargs, text_of, is_refusal
+    from model_caps import FAST_MODEL, cached_prefix, cached_system, json_output, no_thinking_kwargs, text_of, is_refusal
     from storyline_flow import _get_client
-    body = "사안\n" + _story_lines(storylines) + "\n\n제목\n" + "\n".join(f"[{i}] {t}" for i, t in enumerate(titles))
+    body = _batch_body(titles, storylines)
     try:
         resp = _get_client().messages.create(
-            model=FAST_MODEL, max_tokens=4000, system=SCREEN_SYSTEM,
-            messages=[{"role": "user", "content": body}],
+            model=FAST_MODEL, max_tokens=4000, system=cached_system(SCREEN_SYSTEM),
+            messages=[{"role": "user", "content": cached_prefix(*body)}],
             output_config=json_output(SCREEN_SCHEMA), **no_thinking_kwargs(FAST_MODEL),
         )
         _count_usage(FAST_MODEL, resp)
@@ -657,6 +657,14 @@ def clean_judgements(raw: dict, n_titles: int, n_story: int) -> dict[int, tuple[
     return out
 
 
+def _batch_body(titles: list[str], storylines: list[dict]) -> tuple[str, str]:
+    """(사안 목록, 제목 목록). 사안 목록은 한 실행의 모든 묶음에서 같아 캐시 앞부분이 된다.
+    두 조각을 이어 붙이면 예전 한 덩어리 문자열과 글자 하나 다르지 않다."""
+    shared = "사안\n" + _story_lines(storylines)
+    rest = "\n\n제목\n" + "\n".join(f"[{i}] {t}" for i, t in enumerate(titles))
+    return shared, rest
+
+
 def _story_lines(storylines: list[dict]) -> str:
     lines = []
     for k, s in enumerate(storylines):
@@ -673,22 +681,23 @@ def _count_usage(label: str, resp) -> None:
     u = getattr(resp, "usage", None)
     if u:
         USAGE[f"{label}:in"] += getattr(u, "input_tokens", 0) or 0
+        USAGE[f"{label}:cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
         USAGE[f"{label}:out"] += getattr(u, "output_tokens", 0) or 0
 
 
 def judge_batch(titles: list[str], storylines: list[dict], model: str | None = None) -> dict[int, tuple[int, str]]:
     """model 끝에 ":off" 를 붙이면 생각을 끈다 (비교용)."""
-    from model_caps import QUALITY_MODEL, json_output, text_of, is_refusal, no_thinking_kwargs
+    from model_caps import QUALITY_MODEL, cached_prefix, cached_system, json_output, text_of, is_refusal, no_thinking_kwargs
     model = model or QUALITY_MODEL
     think_off = model.endswith(":off")
     model = model.removesuffix(":off")
     from storyline_flow import _get_client
-    body = "사안\n" + _story_lines(storylines) + "\n\n제목\n" + "\n".join(f"[{i}] {t}" for i, t in enumerate(titles))
+    body = _batch_body(titles, storylines)
     try:
         resp = _get_client().messages.create(
             # 편 가르기는 사안마다 따져야 해서 필요하면 짧게 생각하게 둔다 (effort low)
-            model=model, max_tokens=12000, system=JUDGE_SYSTEM,
-            messages=[{"role": "user", "content": body}],
+            model=model, max_tokens=12000, system=cached_system(JUDGE_SYSTEM),
+            messages=[{"role": "user", "content": cached_prefix(*body)}],
             **(no_thinking_kwargs(model) if think_off else {"thinking": {"type": "adaptive"}}),
             output_config={**json_output(JUDGE_SCHEMA), "effort": "low"},
         )
