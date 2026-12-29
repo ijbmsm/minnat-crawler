@@ -73,6 +73,21 @@ FACTCHECK_BUDGET = 20
 # 한도에 걸려 못 본 기사를 다음 실행에서 다시 본다 (raw_store.budget_skipped)
 RETRY_HOURS = 30
 RETRY_LIMIT = 60
+# 월 한도가 다 차면 그달 남은 며칠의 기사가 전부 '한도 대기'가 된다(2026-12-28 10시~12-31, 하루 약 390건).
+# 새 달 첫 사흘은 지난달 끝 4일치까지 거슬러 다시 본다 — 30시간 창이면 새 달이 열리기 전에 대부분 빠진다.
+MONTH_START_RETRY_DAYS = 3
+MONTH_START_LOOKBACK_DAYS = 4
+
+
+def retry_hours(now=None) -> float:
+    """한도 대기 기사를 몇 시간 전 것까지 다시 볼지. 평소 30시간, 새 달 첫 사흘은 지난달 끝까지."""
+    from datetime import datetime, timedelta, timezone
+    now = now or datetime.now(timezone.utc)
+    if now.day > MONTH_START_RETRY_DAYS:
+        return RETRY_HOURS
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    since = month_start - timedelta(days=MONTH_START_LOOKBACK_DAYS)
+    return max(RETRY_HOURS, (now - since).total_seconds() / 3600)
 
 # 같은 소식 색인 — run_pipeline 이 채운다. None 이면 합치지 않는다(테스트·단독 호출)
 STORY_INDEX = None
@@ -504,7 +519,7 @@ def run_pipeline() -> None:
     #      대부분은 이미 이슈가 된 소식이라 같은 소식 합치기로 돈 없이 붙는다.
     print("\n[5-1] 한도에 걸렸던 기사 다시 보기...")
     retried = 0
-    for row in raw_store.budget_skipped(hours=RETRY_HOURS, limit=RETRY_LIMIT):
+    for row in raw_store.budget_skipped(hours=retry_hours(), limit=RETRY_LIMIT):
         url = row.get("source_url") or ""
         if not url or url in seen_urls:
             continue
