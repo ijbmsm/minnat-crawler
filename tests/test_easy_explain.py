@@ -248,3 +248,11 @@ def test_예산_문이_막으면_멈추고_실패로_치지_않는다(monkeypatc
     args = N(ids="", missing=True, days=3, in_stories=False, limit=5, workers=1, model="", apply=False, verbose=False)
     assert ee.run_articles(None, args) == 0
     assert len(calls) == 1          # 한 번 막히면 나머지는 부르지도 않는다
+
+
+def test_숫자_끝의_0을_지우지_않는다():
+    # 자료에 '30'(오늘 날짜)만 있으면 '3' 은 자료에 없는 숫자다
+    probs = ee.check_text("예산 3조 원이에요.", "오늘: 2026-12-30", [], "why")
+    assert any("숫자" in p for p in probs)
+    assert ee.check_text("3.50% 올랐어요.", "자료: 3.5%", [], "why") == []
+    assert ee.check_text("100명이 모였다.", "자료: 100명", [], "why") == []
