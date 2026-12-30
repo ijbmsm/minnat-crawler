@@ -210,15 +210,25 @@ def allowed_numbers(source: str, dates: list[date]) -> set[str]:
     return nums
 
 
+def _num_key(n: str) -> str:
+    """"3.50" 과 "3.5" 를 같게 본다. 소수점 뒤의 0 만 지운다.
+    예전엔 정수 끝의 0 까지 지워서 "30" 이 "3" 이 되었다 — 자료 머리의 '오늘: 2026-12-30' 때문에
+    매달 10·20·30일엔 자료에 없는 "3조 원" 이 검사를 통과했고, 그 날은 테스트가 깨져 크롤이 멈췄다(2026-12-30)."""
+    n = n.replace(",", "").rstrip(".")
+    if "." in n:
+        n = n.rstrip("0").rstrip(".")
+    return n
+
+
 def check_text(text: str, source: str, dates: list[date], field: str) -> list[str]:
     """자료에 없는 숫자·이름, 평가어, 상투어를 찾는다. 빈 목록이면 통과."""
     problems: list[str] = []
     if not text:
         return problems
-    ok = allowed_numbers(source, dates)
+    ok = {_num_key(x) for x in allowed_numbers(source, dates)}
     for n in NUM_RE.findall(text):
         n = n.replace(",", "").rstrip(".")
-        if n and n not in ok and n.rstrip("0") not in {x.rstrip("0") for x in ok}:
+        if n and _num_key(n) not in ok:
             problems.append(f"{field}: 자료에 없는 숫자 '{n}'")
     src = _squash(source)
     for name, role in ROLE_RE.findall(text):
