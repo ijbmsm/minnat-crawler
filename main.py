@@ -79,6 +79,18 @@ MONTH_START_RETRY_DAYS = 3
 MONTH_START_LOOKBACK_DAYS = 4
 
 
+# 월초엔 밀린 양이 많다(2027-01: 약 950건). 실행당 60건이면 사흘 창(약 24번)에 다 못 본다.
+# 기사 판정은 건당 약 $0.0003 이고 하루 한도(api_budget)가 따로 막으므로 월초만 늘린다.
+MONTH_START_RETRY_LIMIT = 150
+
+
+def retry_limit(now=None) -> int:
+    """한 실행에서 다시 볼 한도 대기 기사 수. 평소 60, 새 달 첫 사흘은 150."""
+    from datetime import datetime, timezone
+    now = now or datetime.now(timezone.utc)
+    return MONTH_START_RETRY_LIMIT if now.day <= MONTH_START_RETRY_DAYS else RETRY_LIMIT
+
+
 def retry_hours(now=None) -> float:
     """한도 대기 기사를 몇 시간 전 것까지 다시 볼지. 평소 30시간, 새 달 첫 사흘은 지난달 끝까지."""
     from datetime import datetime, timedelta, timezone
@@ -519,7 +531,7 @@ def run_pipeline() -> None:
     #      대부분은 이미 이슈가 된 소식이라 같은 소식 합치기로 돈 없이 붙는다.
     print("\n[5-1] 한도에 걸렸던 기사 다시 보기...")
     retried = 0
-    for row in raw_store.budget_skipped(hours=retry_hours(), limit=RETRY_LIMIT):
+    for row in raw_store.budget_skipped(hours=retry_hours(), limit=retry_limit()):
         url = row.get("source_url") or ""
         if not url or url in seen_urls:
             continue
